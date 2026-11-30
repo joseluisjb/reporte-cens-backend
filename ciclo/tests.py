@@ -2031,3 +2031,71 @@ def test_713_rechazo_dice_que_transunion_no_acepta_el_cambio_con_nombres():
     assert resultado["rechazos"][0]["motivo"] == (
         "TransUnion no acepta pasar de Dudoso recaudo a Castigada recuperada"
     )
+
+
+# ── Casos RF32: consulta avanzada ─────────────────────────────────────────────
+
+def _get_obligaciones(params):
+    view = ObligacionesViewSet.as_view({"get": "list"})
+    request = APIRequestFactory().get("/obligaciones/", params)
+    force_authenticate(request, user=usuario_con_rol("ANALISTA_CARTERA"))
+    with patch("ciclo.views.servicios.listar_obligaciones") as mock_lst:
+        mock_lst.return_value = {"total": 0, "resultados": []}
+        return view(request), mock_lst
+
+
+@pytest.mark.parametrize("params, campo", [
+    ({"desde": "2026-13"}, "desde"),
+    ({"hasta": "2026-1"}, "hasta"),
+    ({"desde": "2026-11", "hasta": "2026-01"}, "hasta"),
+    ({"numero_obligacion": "1" * 21}, "numero_obligacion"),
+    ({"identificacion": "88' OR 1=1"}, "identificacion"),
+])
+def test_rf32_filtro_invalido_devuelve_400_por_campo(params, campo):
+    response, mock_lst = _get_obligaciones(params)
+    assert response.status_code == 400
+    assert campo in response.data
+    mock_lst.assert_not_called()
+
+
+def test_rf32_filtros_validos_llegan_al_servicio():
+    response, mock_lst = _get_obligaciones({
+        "desde": "2026-01", "hasta": "2026-11",
+        "numero_obligacion": "2250", "identificacion": "0007",
+    })
+    assert response.status_code == 200
+    kwargs = mock_lst.call_args.kwargs
+    assert kwargs["desde"] == date(2026, 1, 1)
+    assert kwargs["hasta"] == date(2026, 11, 1)
+    assert kwargs["numero_obligacion"] == "2250"
+    assert kwargs["identificacion"] == "0007"
+
+
+def test_rf32_servicio_arma_sql_con_meses_incluidos():
+    """`hasta` = diciembre incluye todo el mes: el tope es el 1 de enero siguiente."""
+    mock_conn, mock_cursor = _mock_conn_multiple()
+    mock_cursor.fetchone.side_effect = [(5,), (0,)]
+    mock_cursor.fetchall.return_value = []
+
+    with patch("ciclo.servicios.connection", mock_conn):
+        servicios.listar_obligaciones(
+            20, 0, desde=date(2026, 1, 1), hasta=date(2026, 12, 1),
+            numero_obligacion="2250", identificacion="0007",
+        )
+
+    sql, params = mock_cursor.execute.call_args_list[1].args  # el COUNT
+    assert "EXISTS" in sql and "FECHA_CORTE >= %s" in sql and "FECHA_CORTE < %s" in sql
+    assert params == [5, "N", "2250", "0007", date(2026, 1, 1), date(2027, 1, 1)]
+
+
+def test_rf32_sin_filtros_no_cambia_la_consulta():
+    mock_conn, mock_cursor = _mock_conn_multiple()
+    mock_cursor.fetchone.side_effect = [(5,), (0,)]
+    mock_cursor.fetchall.return_value = []
+
+    with patch("ciclo.servicios.connection", mock_conn):
+        servicios.listar_obligaciones(20, 0)
+
+    sql, params = mock_cursor.execute.call_args_list[1].args
+    assert "EXISTS" not in sql
+    assert params == [5, "N"]

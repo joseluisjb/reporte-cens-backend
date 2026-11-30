@@ -1,3 +1,6 @@
+import re
+from datetime import date
+
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
@@ -77,6 +80,40 @@ class CicloViewSet(viewsets.ViewSet):
         return Response(CicloDetalleSerializer(ciclo).data)
 
 
+_RE_MES = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
+_RE_IDENTIFICACION = re.compile(r"^[0-9A-Za-z-]+$")
+
+
+def _filtros_consulta_avanzada(params):
+    """RF32: desde, hasta (AAAA-MM), numero_obligacion e identificacion. Devuelve (filtros, errores)."""
+    filtros, errores = {}, {}
+    for campo in ("desde", "hasta"):
+        valor = params.get(campo)
+        if valor is None:
+            continue
+        if not _RE_MES.match(valor):
+            errores[campo] = ["Usa el formato AAAA-MM."]
+        else:
+            filtros[campo] = date(int(valor[:4]), int(valor[5:]), 1)
+    if "desde" in filtros and "hasta" in filtros and filtros["hasta"] < filtros["desde"]:
+        errores["hasta"] = ["No puede ser anterior a desde."]
+
+    numero = params.get("numero_obligacion")
+    if numero is not None:
+        if len(numero) > 20:
+            errores["numero_obligacion"] = ["No puede exceder 20 caracteres."]
+        else:
+            filtros["numero_obligacion"] = numero
+
+    ident = params.get("identificacion")
+    if ident is not None:
+        if len(ident) > 20 or not _RE_IDENTIFICACION.match(ident):
+            errores["identificacion"] = ["Solo números, letras y guion, hasta 20 caracteres."]
+        else:
+            filtros["identificacion"] = ident
+    return filtros, errores
+
+
 class ObligacionesViewSet(viewsets.ViewSet):
     permission_classes = [EsAnalista]
     lookup_value_regex = r"\d+"
@@ -103,6 +140,10 @@ class ObligacionesViewSet(viewsets.ViewSet):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+        filtros_rf32, errores = _filtros_consulta_avanzada(request.query_params)
+        if errores:
+            return Response(errores, status=status.HTTP_400_BAD_REQUEST)
+
         cuotas_mora_min = None
         raw_min = request.query_params.get("cuotas_mora_min")
         if raw_min is not None:
@@ -121,6 +162,7 @@ class ObligacionesViewSet(viewsets.ViewSet):
                 limite, desplazamiento,
                 estado_tu=estado_tu, eliminada=eliminada,
                 cuotas_mora_min=cuotas_mora_min, q=q, abierta=abierta,
+                **filtros_rf32,
             )
         except ValueError:
             return Response(

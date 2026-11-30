@@ -1,4 +1,5 @@
 import logging
+from datetime import date
 
 from django.db import connection, transaction
 
@@ -1300,8 +1301,10 @@ def obtener_matriz():
 
 def listar_obligaciones(
     limite, desplazamiento,
-    estado_tu=None, eliminada=False, cuotas_mora_min=None, q=None, abierta=False
+    estado_tu=None, eliminada=False, cuotas_mora_min=None, q=None, abierta=False,
+    desde=None, hasta=None, numero_obligacion=None, identificacion=None,
 ):
+    """`desde` y `hasta` son fechas (primer día del mes, AAAA-MM): RF32."""
     if estado_tu is not None and estado_tu not in _ESTADOS_VALIDOS:
         raise ValueError(f"Estado no válido: {estado_tu}")
 
@@ -1331,6 +1334,28 @@ def listar_obligaciones(
             " AND (o.NUMERO_OBLIGACION_TU LIKE '%%' || %s || '%%'"
             " OR UPPER(rd.NOMBRE_TITULAR) LIKE '%%' || UPPER(%s) || '%%')"
         )
+    # RF32: consulta avanzada. Una fila por obligación (estado del último ciclo); desde/hasta
+    # dejan las que se reportaron en algún corte de esos meses.
+    if numero_obligacion is not None:
+        params.append(numero_obligacion)
+        where += " AND UPPER(o.NUMERO_OBLIGACION_TU) LIKE '%%' || UPPER(%s) || '%%'"
+    if identificacion is not None:
+        params.append(identificacion)
+        where += " AND UPPER(rd.NUMERO_IDENTIFICACION) LIKE '%%' || UPPER(%s) || '%%'"
+    if desde is not None or hasta is not None:
+        sub = (
+            " AND EXISTS (SELECT 1 FROM NEXOVOLT.NV_REPORTE_DETALLE rh "
+            "JOIN NEXOVOLT.NV_CORTE ch ON ch.CORTE_ID = rh.CORTE_ID "
+            "WHERE rh.OBLIGACION_ID = o.OBLIGACION_ID"
+        )
+        if desde is not None:
+            params.append(desde)
+            sub += " AND ch.FECHA_CORTE >= %s"
+        if hasta is not None:
+            # Primer día del mes siguiente: el mes de `hasta` queda incluido completo.
+            params.append(date(hasta.year + hasta.month // 12, hasta.month % 12 + 1, 1))
+            sub += " AND ch.FECHA_CORTE < %s"
+        where += sub + ")"
 
     base = (
         "FROM NEXOVOLT.NV_OBLIGACION o "
