@@ -205,6 +205,9 @@ class ObligacionesViewSet(viewsets.ViewSet):
         corte_id = params.get("corte_id")
         if corte_id is not None and not corte_id.isdigit():
             errores["corte_id"] = ["Indica el id numérico del corte."]
+        separador = params.get("separador", "punto_y_coma")
+        if separador not in servicios.SEPARADORES_CSV:
+            errores["separador"] = ["Elige punto_y_coma o coma."]
         q = params.get("q")
         if q is not None and len(q) > 60:
             errores["q"] = ["La búsqueda no puede exceder 60 caracteres."]
@@ -218,6 +221,7 @@ class ObligacionesViewSet(viewsets.ViewSet):
                 formato,
                 corte_id=int(corte_id) if corte_id is not None else None,
                 usuario=request.user,
+                separador=separador,
                 estado_tu=params.get("estado_tu"), q=q, **filtros,
             )
         except servicios.CorteNoEncontrado:
