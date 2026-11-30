@@ -1,8 +1,10 @@
 import re
 from datetime import date
 
+from django.http import HttpResponse
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
+from rest_framework.renderers import BaseRenderer, JSONRenderer
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -78,6 +80,20 @@ class CicloViewSet(viewsets.ViewSet):
                 status=status.HTTP_404_NOT_FOUND,
             )
         return Response(CicloDetalleSerializer(ciclo).data)
+
+
+class _XlsxRenderer(BaseRenderer):
+    """Deja pasar el `Accept` del archivo en RF33; los errores salen como JSON."""
+    media_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    format = "xlsx"
+
+    def render(self, data, accepted_media_type=None, renderer_context=None):
+        return JSONRenderer().render(data)
+
+
+class _CsvRenderer(_XlsxRenderer):
+    media_type = "text/csv"
+    format = "csv"
 
 
 _RE_MES = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
@@ -176,6 +192,53 @@ class ObligacionesViewSet(viewsets.ViewSet):
                 resultado["resultados"], many=True
             ).data,
         })
+
+    @action(detail=False, methods=["get"],
+            renderer_classes=[JSONRenderer, _XlsxRenderer, _CsvRenderer])
+    def exportar(self, request):
+        """RF33: los mismos filtros de la consulta, sin paginar, en xlsx o csv."""
+        params = request.query_params
+        errores = {}
+        formato = params.get("formato")
+        if formato not in ("xlsx", "csv"):
+            errores["formato"] = ["Elige xlsx o csv."]
+        corte_id = params.get("corte_id")
+        if corte_id is not None and not corte_id.isdigit():
+            errores["corte_id"] = ["Indica el id numérico del corte."]
+        q = params.get("q")
+        if q is not None and len(q) > 60:
+            errores["q"] = ["La búsqueda no puede exceder 60 caracteres."]
+        filtros, errores_rf32 = _filtros_consulta_avanzada(params)
+        errores.update(errores_rf32)
+        if errores:
+            return Response(errores, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            nombre, contenido, total = servicios.exportar_obligaciones(
+                formato,
+                corte_id=int(corte_id) if corte_id is not None else None,
+                usuario=request.user,
+                estado_tu=params.get("estado_tu"), q=q, **filtros,
+            )
+        except servicios.CorteNoEncontrado:
+            return Response({"detail": "Corte no encontrado."}, status=status.HTTP_404_NOT_FOUND)
+        except servicios.ExportacionDemasiadoGrande:
+            return Response(
+                {
+                    "detail": f"La consulta tiene más de {servicios.TOPE_EXPORTACION} filas. "
+                              "Agrega filtros para exportarla.",
+                    "code": "exportacion_demasiado_grande",
+                },
+                status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            )
+        except ValueError:
+            return Response({"estado_tu": ["Estado no válido."]}, status=status.HTTP_400_BAD_REQUEST)
+
+        tipo = _XlsxRenderer.media_type if formato == "xlsx" else "text/csv; charset=utf-8"
+        respuesta = HttpResponse(contenido, content_type=tipo)
+        respuesta["Content-Disposition"] = f'attachment; filename="{nombre}"'
+        respuesta["X-Total-Filas"] = str(total)
+        return respuesta
 
     @action(detail=False, methods=["get"])
     def resumen(self, request):

@@ -2099,3 +2099,121 @@ def test_rf32_sin_filtros_no_cambia_la_consulta():
     sql, params = mock_cursor.execute.call_args_list[1].args
     assert "EXISTS" not in sql
     assert params == [5, "N"]
+
+
+# ── Casos RF33: exportación ───────────────────────────────────────────────────
+
+def _get_exportar(params, rol="ANALISTA_CARTERA"):
+    view = ObligacionesViewSet.as_view({"get": "exportar"})
+    request = APIRequestFactory().get("/obligaciones/exportar/", params)
+    force_authenticate(request, user=usuario_con_rol(rol))
+    return view(request)
+
+
+_OBLIGACION_EXPORT = {
+    "numero_obligacion": "2250-0987", "nombre_titular": "=HYPERLINK(\"x\")",
+    "numero_identificacion": "******0007", "estado_tu": "03", "edad_mora": "05",
+    "valor_saldo": 5420000, "valor_mora": 1620000,
+}
+
+
+@pytest.mark.parametrize("params, campo", [
+    ({}, "formato"),
+    ({"formato": "pdf"}, "formato"),
+    ({"formato": "csv", "corte_id": "abc"}, "corte_id"),
+    ({"formato": "csv", "desde": "2026-13"}, "desde"),
+])
+def test_rf33_parametro_invalido_devuelve_400(params, campo):
+    response = _get_exportar(params)
+    assert response.status_code == 400
+    assert campo in response.data
+
+
+def test_rf33_administrador_no_puede_exportar():
+    assert _get_exportar({"formato": "csv"}, rol="ADMINISTRADOR").status_code == 403
+
+
+def test_rf33_corte_inexistente_devuelve_404():
+    with patch("ciclo.views.servicios.exportar_obligaciones",
+               side_effect=servicios.CorteNoEncontrado):
+        response = _get_exportar({"formato": "xlsx", "corte_id": "999"})
+    assert response.status_code == 404
+
+
+def test_rf33_sobre_el_tope_devuelve_413():
+    with patch("ciclo.views.servicios.exportar_obligaciones",
+               side_effect=servicios.ExportacionDemasiadoGrande):
+        response = _get_exportar({"formato": "xlsx"})
+    assert response.status_code == 413
+    assert response.data["code"] == "exportacion_demasiado_grande"
+
+
+def test_rf33_xlsx_con_encabezados_y_filas():
+    from io import BytesIO
+    from openpyxl import load_workbook
+
+    with patch("ciclo.servicios.listar_obligaciones",
+               return_value={"total": 1, "resultados": [_OBLIGACION_EXPORT]}) as mock_lst, \
+         patch("ciclo.servicios.tolerar_fallo_bitacora", lambda a: __import__("contextlib").nullcontext()), \
+         patch("ciclo.servicios.registrar_bitacora") as mock_bit, \
+         patch("ciclo.servicios.hoy_bogota", return_value=date(2026, 11, 30)):
+        response = _get_exportar({"formato": "xlsx", "estado_tu": "03", "desde": "2026-01"})
+
+    assert response.status_code == 200
+    assert response["Content-Disposition"] == 'attachment; filename="obligaciones_20261130.xlsx"'
+    assert response["X-Total-Filas"] == "1"
+    filas = list(load_workbook(BytesIO(response.content)).active.values)
+    assert filas[0] == servicios.COLUMNAS_EXPORTACION
+    # La identificación sale enmascarada y el titular no se ejecuta como fórmula.
+    assert filas[1][:7] == ("2250-0987", "'=HYPERLINK(\"x\")", "******0007", "03", "05",
+                            5420000, 1620000)
+    kwargs = mock_lst.call_args.kwargs
+    assert kwargs["estado_tu"] == "03" and kwargs["desde"] == date(2026, 1, 1)
+    assert kwargs["eliminada"] is False  # sin corte: estado actual, sin las eliminadas
+    assert mock_bit.call_args.args[0] == "OBLIGACIONES_EXPORTADAS"
+
+
+def test_rf33_csv_historico_de_un_corte():
+    mock_conn, mock_cursor = _mock_conn_multiple()
+    mock_cursor.fetchone.return_value = (1,)
+    with patch("ciclo.servicios.connection", mock_conn), \
+         patch("ciclo.servicios.listar_obligaciones",
+               return_value={"total": 1, "resultados": [_OBLIGACION_EXPORT]}) as mock_lst, \
+         patch("ciclo.servicios.tolerar_fallo_bitacora", lambda a: __import__("contextlib").nullcontext()), \
+         patch("ciclo.servicios.registrar_bitacora"):
+        nombre, contenido, total = servicios.exportar_obligaciones("csv", corte_id=5)
+
+    assert nombre.endswith(".csv") and total == 1
+    import csv
+    filas = list(csv.reader(contenido.decode("utf-8-sig").splitlines(), delimiter=";"))
+    assert tuple(filas[0]) == servicios.COLUMNAS_EXPORTACION
+    assert filas[1] == ["2250-0987", "'=HYPERLINK(\"x\")", "******0007", "03", "05",
+                        "5420000", "1620000", "", ""]
+    assert mock_lst.call_args.kwargs["corte_id"] == 5
+    assert mock_lst.call_args.kwargs["eliminada"] is None  # el histórico trae todas las filas
+
+
+def test_rf33_tope_de_filas():
+    with patch("ciclo.servicios.listar_obligaciones",
+               return_value={"total": servicios.TOPE_EXPORTACION + 1, "resultados": []}):
+        with pytest.raises(servicios.ExportacionDemasiadoGrande):
+            servicios.exportar_obligaciones("csv")
+
+
+def test_rf33_corte_inexistente_en_el_servicio():
+    mock_conn, mock_cursor = _mock_conn_multiple()
+    mock_cursor.fetchone.return_value = None
+    with patch("ciclo.servicios.connection", mock_conn):
+        with pytest.raises(servicios.CorteNoEncontrado):
+            servicios.exportar_obligaciones("csv", corte_id=999)
+
+
+def test_rf33_listar_sin_filtro_de_eliminada():
+    mock_conn, mock_cursor = _mock_conn_multiple()
+    mock_cursor.fetchone.return_value = (0,)
+    mock_cursor.fetchall.return_value = []
+    with patch("ciclo.servicios.connection", mock_conn):
+        servicios.listar_obligaciones(20, 0, corte_id=5, eliminada=None)
+    sql, params = mock_cursor.execute.call_args_list[0].args
+    assert "ELIMINADA" not in sql
+    assert params == [5]
