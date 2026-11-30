@@ -2193,6 +2193,22 @@ def test_rf33_csv_historico_de_un_corte():
     assert mock_lst.call_args.kwargs["eliminada"] is None  # el histórico trae todas las filas
 
 
+def test_rf33_csv_con_coma():
+    with patch("ciclo.servicios.listar_obligaciones",
+               return_value={"total": 1, "resultados": [_OBLIGACION_EXPORT]}), \
+         patch("ciclo.servicios.tolerar_fallo_bitacora", lambda a: __import__("contextlib").nullcontext()), \
+         patch("ciclo.servicios.registrar_bitacora"):
+        _, contenido, _ = servicios.exportar_obligaciones("csv", separador="coma")
+    texto = contenido.decode("utf-8-sig").splitlines()
+    assert texto[0].startswith("N° Obligación,Titular,NIT/CC")
+
+
+def test_rf33_separador_invalido_devuelve_400():
+    response = _get_exportar({"formato": "csv", "separador": "tab"})
+    assert response.status_code == 400
+    assert "separador" in response.data
+
+
 def test_rf33_tope_de_filas():
     with patch("ciclo.servicios.listar_obligaciones",
                return_value={"total": servicios.TOPE_EXPORTACION + 1, "resultados": []}):

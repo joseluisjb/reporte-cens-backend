@@ -1463,16 +1463,21 @@ def _a_xlsx(filas):
     return salida.getvalue()
 
 
-def _a_csv(filas):
+SEPARADORES_CSV = {"punto_y_coma": ";", "coma": ","}
+
+
+def _a_csv(filas, separador="punto_y_coma"):
     salida = io.StringIO()
-    # Punto y coma y BOM: así lo abre bien Excel con configuración regional de Colombia.
-    escritor = csv.writer(salida, delimiter=";", lineterminator="\r\n")
+    # Por defecto punto y coma y BOM: así lo abre bien Excel con configuración regional de
+    # Colombia; `coma` para otras herramientas.
+    escritor = csv.writer(salida, delimiter=SEPARADORES_CSV[separador], lineterminator="\r\n")
     escritor.writerow(COLUMNAS_EXPORTACION)
     escritor.writerows(["" if v is None else v for v in fila] for fila in filas)
     return salida.getvalue().encode("utf-8-sig")
 
 
-def exportar_obligaciones(formato, corte_id=None, usuario=None, **filtros):
+def exportar_obligaciones(formato, corte_id=None, usuario=None, separador="punto_y_coma",
+                          **filtros):
     """Devuelve (nombre, contenido, total). Con `corte_id`, el histórico de ese corte."""
     if formato not in ("xlsx", "csv"):
         raise ValueError("Elige xlsx o csv.")
@@ -1492,7 +1497,7 @@ def exportar_obligaciones(formato, corte_id=None, usuario=None, **filtros):
         raise ExportacionDemasiadoGrande()
 
     filas = [_fila_exportacion(o) for o in datos["resultados"]]
-    contenido = _a_xlsx(filas) if formato == "xlsx" else _a_csv(filas)
+    contenido = _a_xlsx(filas) if formato == "xlsx" else _a_csv(filas, separador)
     nombre = f"obligaciones_{hoy_bogota():%Y%m%d}.{formato}"
 
     accion = "OBLIGACIONES_EXPORTADAS"
