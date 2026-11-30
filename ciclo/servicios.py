@@ -1,3 +1,5 @@
+import csv
+import io
 import logging
 from datetime import date
 
@@ -6,7 +8,7 @@ from django.db import connection, transaction
 from cartera.archivo_plano import fecha_exigibilidad
 from config.bitacora import registrar_bitacora, tolerar_fallo_bitacora
 from config.estados_tu import nombre_estado
-from config.formatos import ahora_para_bd, enmascarar_identificacion, fecha_str
+from config.formatos import ahora_para_bd, enmascarar_identificacion, fecha_str, hoy_bogota
 from usuarios.models import Usuario
 
 logger = logging.getLogger(__name__)
@@ -1302,13 +1304,17 @@ def obtener_matriz():
 def listar_obligaciones(
     limite, desplazamiento,
     estado_tu=None, eliminada=False, cuotas_mora_min=None, q=None, abierta=False,
-    desde=None, hasta=None, numero_obligacion=None, identificacion=None,
+    desde=None, hasta=None, numero_obligacion=None, identificacion=None, corte_id=None,
 ):
-    """`desde` y `hasta` son fechas (primer día del mes, AAAA-MM): RF32."""
+    """`desde` y `hasta` son fechas (primer día del mes, AAAA-MM): RF32.
+
+    `corte_id` (RF33) lee las filas de ese corte en vez del último ciclo. `eliminada=None` no
+    filtra por eliminación.
+    """
     if estado_tu is not None and estado_tu not in _ESTADOS_VALIDOS:
         raise ValueError(f"Estado no válido: {estado_tu}")
 
-    ultimo_corte = _obtener_ultimo_corte_ciclo()
+    ultimo_corte = corte_id if corte_id is not None else _obtener_ultimo_corte_ciclo()
     if ultimo_corte is None:
         return {"total": 0, "resultados": []}
 
@@ -1318,7 +1324,7 @@ def listar_obligaciones(
     # RF50: filtrar por estado de eliminación; ?abierta=true lo sobreescribe (RF18)
     if abierta:
         where += " AND rd.ESTADO_TU NOT IN ('02', '07') AND NVL(o.ELIMINADA, 'N') = 'N'"
-    else:
+    elif eliminada is not None:
         where += " AND NVL(o.ELIMINADA, 'N') = %s"
         params.append("S" if eliminada else "N")
 
@@ -1407,6 +1413,97 @@ def listar_obligaciones(
         for r in filas
     ]
     return {"total": total, "resultados": resultados}
+
+
+# ── RF33: exportación a Excel o CSV ───────────────────────────────────────────
+
+# Por confirmar con CENS (contrato 0.10): tope de filas por exportación.
+TOPE_EXPORTACION = 50000
+
+COLUMNAS_EXPORTACION = (
+    "N° Obligación", "Titular", "NIT/CC", "Estado TU", "Edad mora",
+    "Saldo", "Valor mora", "Score", "Semáforo",
+)
+
+
+class CorteNoEncontrado(Exception):
+    pass
+
+
+class ExportacionDemasiadoGrande(Exception):
+    pass
+
+
+def _texto_seguro(valor):
+    # Excel ejecuta como fórmula un texto que empieza por = + - @ (inyección CSV).
+    if isinstance(valor, str) and valor[:1] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + valor
+    return valor
+
+
+def _fila_exportacion(o):
+    # Score y semáforo llegan con RF42; mientras tanto van vacíos.
+    return [
+        _texto_seguro(o["numero_obligacion"]), _texto_seguro(o["nombre_titular"]),
+        o["numero_identificacion"], o["estado_tu"], o["edad_mora"],
+        o["valor_saldo"], o["valor_mora"], o.get("score_riesgo"), o.get("semaforo"),
+    ]
+
+
+def _a_xlsx(filas):
+    from openpyxl import Workbook
+
+    libro = Workbook(write_only=True)
+    hoja = libro.create_sheet("Obligaciones")
+    hoja.append(COLUMNAS_EXPORTACION)
+    for fila in filas:
+        hoja.append(fila)
+    salida = io.BytesIO()
+    libro.save(salida)
+    return salida.getvalue()
+
+
+def _a_csv(filas):
+    salida = io.StringIO()
+    # Punto y coma y BOM: así lo abre bien Excel con configuración regional de Colombia.
+    escritor = csv.writer(salida, delimiter=";", lineterminator="\r\n")
+    escritor.writerow(COLUMNAS_EXPORTACION)
+    escritor.writerows(["" if v is None else v for v in fila] for fila in filas)
+    return salida.getvalue().encode("utf-8-sig")
+
+
+def exportar_obligaciones(formato, corte_id=None, usuario=None, **filtros):
+    """Devuelve (nombre, contenido, total). Con `corte_id`, el histórico de ese corte."""
+    if formato not in ("xlsx", "csv"):
+        raise ValueError("Elige xlsx o csv.")
+    if corte_id is not None:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT 1 FROM NEXOVOLT.NV_CORTE WHERE CORTE_ID = %s", [corte_id])
+            if cursor.fetchone() is None:
+                raise CorteNoEncontrado()
+
+    # En el histórico de un corte salen todas sus filas, aunque luego se eliminaran (RF50).
+    eliminada = None if corte_id is not None else False
+    # ponytail: si pasa el tope igual se leen TOPE filas antes de rechazar; un COUNT aparte si pesa.
+    datos = listar_obligaciones(
+        TOPE_EXPORTACION, 0, corte_id=corte_id, eliminada=eliminada, **filtros
+    )
+    if datos["total"] > TOPE_EXPORTACION:
+        raise ExportacionDemasiadoGrande()
+
+    filas = [_fila_exportacion(o) for o in datos["resultados"]]
+    contenido = _a_xlsx(filas) if formato == "xlsx" else _a_csv(filas)
+    nombre = f"obligaciones_{hoy_bogota():%Y%m%d}.{formato}"
+
+    accion = "OBLIGACIONES_EXPORTADAS"
+    with tolerar_fallo_bitacora(accion):
+        registrar_bitacora(
+            accion, "NV_OBLIGACION", corte_id,
+            f"Formato {formato}, filas: {len(filas)}"
+            + (f", corte {corte_id}" if corte_id is not None else ""),
+            usuario=usuario,
+        )
+    return nombre, contenido, len(filas)
 
 
 def obtener_obligacion(obligacion_id):
