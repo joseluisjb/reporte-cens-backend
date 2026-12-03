@@ -1,4 +1,5 @@
 """RF20 (archivo plano del reporte total) y RF51 (valores en miles). Datos ficticios."""
+import hashlib
 from contextlib import contextmanager
 from datetime import date
 from unittest.mock import MagicMock, patch
@@ -201,7 +202,7 @@ def test_reestructuraciones_protege_contra_ciclos():
 def test_generar_archivo_completa_45_y_46_desde_nv_refinanciacion():
     conexion, cursor = MagicMock(), MagicMock()
     conexion.cursor.return_value.__enter__.return_value = cursor
-    cursor.fetchone.side_effect = [("VALIDADO", FECHA_CORTE), (5,)]
+    cursor.fetchone.side_effect = [("VALIDADO", FECHA_CORTE), (5,), (6,)]
     cursor.fetchall.return_value = [(1, 2, "07")]
     parametros = {"CODIGO_PAQUETE": "11", "TIPO_REPORTE": "01",
                   "CATEGORIA_SERVICIO": "04", "DIVISOR_VALORES": "1000"}
@@ -276,7 +277,7 @@ def _entidad(tipo, codigo):
 def _generar(estado="VALIDADO", entidad=None, obligaciones=None):
     conexion, cursor = MagicMock(), MagicMock()
     conexion.cursor.return_value.__enter__.return_value = cursor
-    cursor.fetchone.side_effect = [(estado, FECHA_CORTE), (5,)]
+    cursor.fetchone.side_effect = [(estado, FECHA_CORTE), (5,), (6,)]
     cursor.fetchall.return_value = []  # NV_REFINANCIACION (RF18): sin vínculos
     parametros = {"CODIGO_PAQUETE": "11", "TIPO_REPORTE": "01",
                   "CATEGORIA_SERVICIO": "04", "DIVISOR_VALORES": "1000"}
@@ -289,26 +290,37 @@ def _generar(estado="VALIDADO", entidad=None, obligaciones=None):
          patch("cartera.servicios.listar_archivos", return_value=[{"id": 5}]):
         servicios.generar_archivo(2)
     insert = next(c for c in cursor.execute.call_args_list if "INSERT INTO" in c.args[0])
-    return insert.args[1]
+    return insert.args[1], cursor.execute.call_args_list
 
 
 def test_entidad_con_marcadores_genera_ssrxxxxxx_no_apto():
-    params = _generar(entidad=_entidad("XXX", "XXX"))
+    params, _ = _generar(entidad=_entidad("XXX", "XXX"))
     assert params[2] == "SSRXXXXXX20260930"
     assert params[9] == "N"
 
 
 def test_entidad_de_prueba_001_123_genera_ssr001123_apto():
-    params = _generar(entidad=_entidad("001", "123"))
+    params, _ = _generar(entidad=_entidad("001", "123"))
     assert params[2] == "SSR00112320260930"
     assert params[9] == "S"
 
 
 def test_eliminadas_no_van_en_el_archivo_y_cuentan_como_excluidas():
     obligaciones = [_obligacion(1), _obligacion(2, ELIMINADA="S")]
-    params = _generar(obligaciones=obligaciones)
+    params, _ = _generar(obligaciones=obligaciones)
     assert params[6:9] == [1, 1, 1_276_016]  # N_REGISTROS, N_EXCLUIDAS, SALDO_TOTAL en pesos
     assert params[10].datos.count(b"\r\n") == 3
+
+
+def test_generar_archivo_guarda_respaldo_con_hash_y_bytes_identicos():
+    params, llamadas = _generar()
+    respaldo = next(
+        llamada for llamada in llamadas
+        if "INSERT INTO NEXOVOLT.NV_RESPALDO_ARCHIVO" in llamada.args[0]
+    )
+    contenido = params[10].datos
+    assert respaldo.args[1][3].datos == contenido
+    assert respaldo.args[1][4] == hashlib.sha256(contenido).hexdigest()
 
 
 def test_corte_en_borrador_no_genera_archivo():

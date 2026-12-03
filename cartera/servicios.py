@@ -1,3 +1,4 @@
+import hashlib
 import re
 from datetime import date
 from django.db import connection, transaction, IntegrityError
@@ -1470,6 +1471,19 @@ def generar_archivo(corte_id, usuario=None):
                 [archivo_id, corte_id, nombre, ahora_para_bd(), getattr(usuario, "pk", None),
                  cabecera["tipo_reporte"], len(reportadas), len(filas) - len(reportadas), saldo,
                  apto, _Blob(contenido)],
+            )
+            cursor.execute("SELECT NEXOVOLT.SEQ_NV_RESPALDO_ARCHIVO.NEXTVAL FROM DUAL")
+            respaldo_id = cursor.fetchone()[0]
+            cursor.execute(
+                "INSERT INTO NEXOVOLT.NV_RESPALDO_ARCHIVO "
+                "(RESPALDO_ID, ARCHIVO_ID, CORTE_ID, CONTENIDO, HASH_SHA256, TAMANO_BYTES, "
+                "OBLIGACIONES_FUENTE, PAGOS_FUENTE, USUARIO_ID) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s, 0, %s)",
+                [
+                    respaldo_id, archivo_id, corte_id, _Blob(contenido),
+                    hashlib.sha256(contenido).hexdigest(), len(contenido), len(reportadas),
+                    getattr(usuario, "pk", None),
+                ],
             )
     return listar_archivos(archivo_id=archivo_id)[0]
 
