@@ -253,6 +253,108 @@ def _registrar_eliminacion(obligacion_id, novedad_id, fecha, motivo_eliminacion,
             usuario=usuario,
         )
 
+_SQL_OBLIGACIONES_CADUCABLES = (
+    "SELECT o.OBLIGACION_ID, o.NUMERO_OBLIGACION_TU, o.FECHA_CIERRE, "
+    "ADD_MONTHS(o.FECHA_CIERRE, 48) "
+    "FROM NEXOVOLT.NV_OBLIGACION o "
+    "JOIN NEXOVOLT.V_ULTIMO_REPORTE vu ON vu.OBLIGACION_ID = o.OBLIGACION_ID "
+    "WHERE ADD_MONTHS(o.FECHA_CIERRE, 48) <= TRUNC(SYSDATE) "
+    "AND vu.ESTADO_TU IN ('02', '07') "
+    "AND NVL(o.ELIMINADA, 'N') = 'N' "
+    "AND NOT EXISTS (SELECT 1 FROM NEXOVOLT.NV_ELIMINACION e "
+    "WHERE e.OBLIGACION_ID = o.OBLIGACION_ID AND e.BLOQUEADA = 'S') "
+)
+
+
+def listar_obligaciones_caducables():
+    with connection.cursor() as cursor:
+        cursor.execute(
+            _SQL_OBLIGACIONES_CADUCABLES
+            + "ORDER BY ADD_MONTHS(o.FECHA_CIERRE, 48), o.OBLIGACION_ID"
+        )
+        filas = cursor.fetchall()
+    return [
+        {
+            "obligacion_id": int(f[0]),
+            "numero_obligacion": f[1],
+            "fecha_cierre": fecha_str(f[2]),
+            "fecha_caducidad": fecha_str(f[3]),
+        }
+        for f in filas
+    ]
+
+
+def caducar_obligaciones():
+    """Registra eliminaciones RF50 por caducidad sin duplicar bloqueos activos."""
+    fecha = hoy_bogota()
+    referencia_tu = "AUTO-CADUCIDAD-LEY2157"
+    motivo = "Caducidad automática Ley 2157"
+    procesadas = []
+
+    with transaction.atomic():
+        candidatas = listar_obligaciones_caducables()
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT MOTIVO_ID FROM NEXOVOLT.NV_MOTIVO_ELIMINACION WHERE CODIGO = %s",
+                ["15"],
+            )
+            motivo_row = cursor.fetchone()
+        if candidatas and motivo_row is None:
+            raise MotivoEliminacionNoEncontrado()
+        motivo_id = motivo_row[0] if motivo_row else None
+
+        for candidata in candidatas:
+            obligacion_id = candidata["obligacion_id"]
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT OBLIGACION_ID FROM NEXOVOLT.NV_OBLIGACION "
+                    "WHERE OBLIGACION_ID = %s FOR UPDATE",
+                    [obligacion_id],
+                )
+                if cursor.fetchone() is None:
+                    continue
+                cursor.execute(
+                    _SQL_OBLIGACIONES_CADUCABLES
+                    + "AND o.OBLIGACION_ID = %s",
+                    [obligacion_id],
+                )
+                actual = cursor.fetchone()
+            if actual is None:
+                continue
+
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT NEXOVOLT.SEQ_NV_NOVEDAD.NEXTVAL FROM DUAL")
+                novedad_id = cursor.fetchone()[0]
+                cursor.execute(
+                    "INSERT INTO NEXOVOLT.NV_NOVEDAD "
+                    "(NOVEDAD_ID, TIPO, SUJETO, OBLIGACION_ID, REFERENCIA, MOTIVO, "
+                    "MOTIVO_ELIMINACION_ID, FECHA_DETECCION, ORIGEN, ESTADO, "
+                    "NUMERO_TRANSACCION_TU, FECHA_GESTION, USUARIO_ID, USUARIO_NOMBRE) "
+                    "VALUES (%s, 'ELIMINACION', 'OBLIGACION', %s, %s, %s, %s, %s, "
+                    "'AUTOMATICA', 'GESTIONADA', %s, %s, NULL, NULL)",
+                    [
+                        novedad_id, obligacion_id, candidata["numero_obligacion"],
+                        motivo, motivo_id, fecha, referencia_tu, fecha,
+                    ],
+                )
+
+            _registrar_eliminacion(
+                obligacion_id=obligacion_id,
+                novedad_id=novedad_id,
+                fecha=fecha,
+                motivo_eliminacion={"codigo": "15"},
+                numero_transaccion_tu=referencia_tu,
+            )
+            registrar_bitacora(
+                "CADUCIDAD_AUTOMATICA",
+                "NV_OBLIGACION",
+                str(obligacion_id),
+                f"{motivo}; fecha de caducidad: {fecha_str(actual[3])}",
+            )
+            procesadas.append(candidata)
+
+    return procesadas
+
 
 def rechazar_novedad(novedad_id, motivo_rechazo, usuario=None):
     nov = _fetch_novedad(novedad_id)
