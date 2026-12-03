@@ -966,6 +966,21 @@ Situación de la obligación en el último corte con ciclo: `en_mora`, `situacio
 
 **Rol requerido**: `ANALISTA_CARTERA` · **Errores**: `404` si la obligación no existe.
 
+#### PUT /api/obligaciones/{id}/score-riesgo/
+
+Recalcula y persiste el score de la obligación en el último ciclo ejecutado. Usa edad de mora,
+cantidad de reportes históricos en mora y saldo relativo, con los pesos configurados en
+`NV_PARAM_SCORE`; devuelve `corte_id`, `score_riesgo`, `semaforo` y su texto accesible. Las
+obligaciones cerradas o eliminadas responden `409`; si faltan parámetros, responde `503`.
+
+El modelo `ScoreRiesgo` (`ciclo/models.py`) no administra el esquema. La implementación asume
+`NV_SCORE_RIESGO` y `SEQ_NV_SCORE_RIESGO` con las columnas declaradas en el modelo, y
+`NV_PARAM_SCORE` con `PESO_EDAD_MORA`, `PESO_VECES_MORA` y `PESO_SALDO`. Esos objetos no existen en
+el SQL versionado actual; el endpoint requiere que CENS confirme y aprovisione ese contrato. No se
+ejecutó ni agregó DDL.
+
+**Rol requerido**: `ANALISTA_CARTERA`.
+
 ---
 
 ### Reportes complementarios (RF33, contrato 0.11, pantalla 17)

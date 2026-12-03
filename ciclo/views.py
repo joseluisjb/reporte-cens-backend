@@ -7,7 +7,8 @@ from rest_framework.views import APIView
 from config.formatos import fecha_str
 from config.paginacion import parsear_paginacion
 from usuarios.permisos import EsAnalista
-from ciclo import cumplimiento, reportes_complementarios, servicios
+from ciclo import cumplimiento, reportes_complementarios, score_servicios, servicios
+from ciclo.score import DatoInvalido
 from ciclo.serializers import (
     CicloCreateSerializer,
     CicloResumenSerializer,
@@ -154,6 +155,32 @@ class ObligacionesViewSet(viewsets.ViewSet):
             return Response(cumplimiento.obtener_cumplimiento(int(pk)))
         except cumplimiento.ObligacionNoEncontrada:
             return Response(_NO_ENCONTRADA, status=status.HTTP_404_NOT_FOUND)
+
+    @action(detail=True, methods=["put"], url_path="score-riesgo")
+    def recalcular_score_riesgo(self, request, pk=None):
+        try:
+            return Response(
+                score_servicios.recalcular_score_obligacion(
+                    int(pk), usuario=request.user
+                )
+            )
+        except score_servicios.ScoreNoEncontrado:
+            return Response(_NO_ENCONTRADA, status=status.HTTP_404_NOT_FOUND)
+        except score_servicios.ScoreNoAplicable:
+            return Response(
+                {"detail": "No se calcula score para obligaciones cerradas o eliminadas."},
+                status=status.HTTP_409_CONFLICT,
+            )
+        except score_servicios.ParametrosScoreNoEncontrados:
+            return Response(
+                {"detail": "No hay parámetros configurados para calcular el score de riesgo."},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+        except DatoInvalido as exc:
+            return Response(
+                {"detail": f"No se puede calcular el score: {exc}"},
+                status=status.HTTP_409_CONFLICT,
+            )
 
     @action(detail=False, methods=["get"])
     def resumen(self, request):
