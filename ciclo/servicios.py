@@ -1,4 +1,5 @@
 import logging
+from decimal import Decimal
 
 from django.db import connection, transaction
 
@@ -1675,6 +1676,7 @@ def obtener_panel_resumen():
     en_reclamo = _contar_en_reclamo()
     novedades_pendientes = _contar_novedades_pendientes()
     entidad_con_marcador = datos_entidad()["con_marcador"]
+    kpis = _obtener_kpis_dashboard(ultimo_corte)
 
     if ultimo_corte is None:
         return {
@@ -1686,6 +1688,7 @@ def obtener_panel_resumen():
             "novedades_pendientes": novedades_pendientes,
             "con_dos_o_mas_cuotas": 0,
             "entidad_con_marcador": entidad_con_marcador,
+            **kpis,
         }
 
     with connection.cursor() as cursor:
@@ -1696,18 +1699,11 @@ def obtener_panel_resumen():
         row = cursor.fetchone()
     fecha_ultimo_ciclo = fecha_str(row[0]) if row else None
 
-    with connection.cursor() as cursor:
-        cursor.execute(
-            "SELECT rd.ESTADO_TU, COUNT(*) "
-            "FROM NEXOVOLT.NV_REPORTE_DETALLE rd "
-            "WHERE rd.CORTE_ID = %s "
-            "GROUP BY rd.ESTADO_TU ORDER BY rd.ESTADO_TU",
-            [ultimo_corte],
-        )
-        estado_rows = cursor.fetchall()
-
-    total_obligaciones = sum(r[1] for r in estado_rows)
-    distribucion = [{"estado_tu": r[0], "cantidad": r[1]} for r in estado_rows]
+    total_obligaciones = kpis["total_obligaciones"]
+    distribucion = [
+        {"estado_tu": estado["estado"], "cantidad": estado["cantidad"]}
+        for estado in kpis["por_estado"]
+    ]
 
     with connection.cursor() as cursor:
         cursor.execute(
@@ -1730,6 +1726,95 @@ def obtener_panel_resumen():
         "novedades_pendientes": novedades_pendientes,
         "con_dos_o_mas_cuotas": con_dos_o_mas_cuotas,
         "entidad_con_marcador": entidad_con_marcador,
+        **kpis,
+    }
+
+
+def _obtener_kpis_dashboard(corte_id):
+    """Calcula los indicadores de RF38 para el último corte y los últimos seis meses."""
+    from config.estados_tu import nombre_estado
+
+    por_estado = []
+    notificaciones_pendientes = 0
+    if corte_id is not None:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT rd.ESTADO_TU, COUNT(*), SUM(NVL(rd.VALOR_SALDO, 0)) "
+                "FROM NEXOVOLT.NV_REPORTE_DETALLE rd "
+                "WHERE rd.CORTE_ID = %s "
+                "GROUP BY rd.ESTADO_TU ORDER BY rd.ESTADO_TU",
+                [corte_id],
+            )
+            filas_estado = cursor.fetchall()
+        por_estado = [
+            {
+                "estado": estado,
+                "label": nombre_estado(estado),
+                "cantidad": cantidad,
+                "monto_total": monto or Decimal("0"),
+            }
+            for estado, cantidad, monto in filas_estado
+        ]
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT COUNT(*) "
+                "FROM NEXOVOLT.NV_REPORTE_DETALLE rd "
+                "WHERE rd.CORTE_ID = %s AND NVL(rd.VALOR_MORA, 0) > 0 "
+                "AND rd.ESTADO_TU NOT IN ('02', '07') "
+                "AND rd.PRIMER_REPORTE = 'S' "
+                "AND NOT EXISTS ("
+                "SELECT 1 FROM NEXOVOLT.NV_AVISO_PREVIO a "
+                "WHERE a.OBLIGACION_ID = rd.OBLIGACION_ID "
+                "AND a.ESTADO IN ('ENVIADO', 'ENTREGADO'))",
+                [corte_id],
+            )
+            notificaciones_pendientes = cursor.fetchone()[0] or 0
+
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "WITH meses AS ("
+            "SELECT ADD_MONTHS(TRUNC(SYSDATE, 'MM'), 1 - LEVEL) AS MES "
+            "FROM DUAL CONNECT BY LEVEL <= 6"
+            "), cortes_mes AS ("
+            "SELECT c.CORTE_ID, TRUNC(c.FECHA_CORTE, 'MM') AS MES, "
+            "ROW_NUMBER() OVER (PARTITION BY TRUNC(c.FECHA_CORTE, 'MM') "
+            "ORDER BY c.FECHA_CORTE DESC, c.CORTE_ID DESC) AS POSICION "
+            "FROM NEXOVOLT.NV_CORTE c "
+            "WHERE c.ESTADO IN ('ENVIADO', 'ENVIADO_CON_INCONSISTENCIAS') "
+            "AND c.FECHA_CORTE >= ADD_MONTHS(TRUNC(SYSDATE, 'MM'), -5) "
+            "AND c.FECHA_CORTE < ADD_MONTHS(TRUNC(SYSDATE, 'MM'), 1)"
+            "), mora_mes AS ("
+            "SELECT cm.MES, "
+            "COUNT(CASE WHEN NVL(rd.VALOR_MORA, 0) > 0 "
+            "AND rd.ESTADO_TU NOT IN ('02', '07') THEN 1 END) AS CANTIDAD_EN_MORA, "
+            "SUM(CASE WHEN NVL(rd.VALOR_MORA, 0) > 0 "
+            "AND rd.ESTADO_TU NOT IN ('02', '07') "
+            "THEN NVL(rd.VALOR_MORA, 0) ELSE 0 END) AS MONTO_MORA "
+            "FROM cortes_mes cm "
+            "LEFT JOIN NEXOVOLT.NV_REPORTE_DETALLE rd "
+            "ON rd.CORTE_ID = cm.CORTE_ID "
+            "WHERE cm.POSICION = 1 "
+            "GROUP BY cm.MES"
+            ") "
+            "SELECT TO_CHAR(m.MES, 'YYYY-MM'), "
+            "NVL(mm.CANTIDAD_EN_MORA, 0), NVL(mm.MONTO_MORA, 0) "
+            "FROM meses m LEFT JOIN mora_mes mm ON mm.MES = m.MES "
+            "ORDER BY m.MES"
+        )
+        mora_mensual = [
+            {
+                "mes": mes,
+                "cantidad_en_mora": cantidad or 0,
+                "monto_mora": monto or Decimal("0"),
+            }
+            for mes, cantidad, monto in cursor.fetchall()
+        ]
+
+    return {
+        "total_obligaciones": sum(estado["cantidad"] for estado in por_estado),
+        "por_estado": por_estado,
+        "mora_mensual": mora_mensual,
+        "notificaciones_pendientes": notificaciones_pendientes,
     }
 
 

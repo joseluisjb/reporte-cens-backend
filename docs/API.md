@@ -71,6 +71,18 @@ Verifica disponibilidad del servidor. No requiere autenticación.
 {"estado": "ok"}
 ```
 
+### Panel (RF38, RF39)
+
+#### GET /api/panel/resumen/
+
+Además de los indicadores existentes, devuelve los KPI del dashboard calculados mediante SQL sobre Oracle:
+`total_obligaciones`, `por_estado` (`estado`, `label`, `cantidad`, `monto_total`), `mora_mensual`
+(seis meses calendario, usando el último corte enviado de cada mes; sin corte devuelve ceros) y
+`notificaciones_pendientes` (obligaciones en mora de primer reporte sin aviso enviado o entregado).
+El estado y su etiqueta permiten enlazar a `GET /api/obligaciones/?estado_tu=01`, que conserva el
+filtro para consulta/exportación. Reutiliza el endpoint existente, no crea una ruta `/dashboard/`.
+**Rol requerido**: `ANALISTA_CARTERA`.
+
 ---
 
 ### Autenticación (RF25, RF26, RF29)
