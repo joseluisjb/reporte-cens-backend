@@ -9,9 +9,14 @@
      1. NV_AVISO_PREVIO y SEQ_NV_AVISO_PREVIO (RF36, RF37)
      2. NV_RESPALDO_ARCHIVO y SEQ_NV_RESPALDO_ARCHIVO (RF34)
      3. NV_CONCEPTO_JURIDICO y SEQ_NV_CONCEPTO_JURIDICO (RF56, guia C-41)
-     4. NV_PARAMETRO_SCORE con semilla inicial 35/25/25/15 y umbral 60 (RF40, RF42)
-     5. NV_PARAMETRO_SCORE_HIST y SEQ_NV_PARAMETRO_SCORE_HIST (RF42)
+     4. NV_PARAMETRO_SCORE con semilla inicial 35/25/25/15 y umbral 60 (RF40, RF41, RF42)
+     5. NV_PARAMETRO_SCORE_HIST y SEQ_NV_PARAMETRO_SCORE_HIST (RF41, RF42)
      6. Parametro PLAZO_AVISO_PREVIO = 20 en NV_PARAMETRO (RF36, guia C-39)
+
+   Nota sobre RF41:
+     RF41 (Parametrizacion del score: ponderaciones, umbral e historial de cambios)
+     queda cubierto por NV_PARAMETRO_SCORE y NV_PARAMETRO_SCORE_HIST (que soportan
+     el calculo de RF40 y la visualizacion de RF42).
 
    Es seguro repetirlo: bloques PL/SQL verifican ALL_SEQUENCES y ALL_TABLES antes
    de cada DDL y usan MERGE para semillas.
@@ -90,7 +95,7 @@ BEGIN
                 MEDIO               VARCHAR2(10 CHAR)                   NOT NULL,
                 CONTACTO            VARCHAR2(150 CHAR)                  NOT NULL,
                 ESTADO              VARCHAR2(10 CHAR)                   NOT NULL,
-                ENVIADO_POR         VARCHAR2(120 CHAR),
+                USUARIO_ID          NUMBER(19),
                 FECHA_REGISTRO      TIMESTAMP WITH TIME ZONE DEFAULT SYSTIMESTAMP NOT NULL,
                 CONSTRAINT PK_NV_AVISO_PREVIO PRIMARY KEY (AVISO_ID),
                 CONSTRAINT FK_NV_AP_OBLIGACION FOREIGN KEY (OBLIGACION_ID)
@@ -125,7 +130,7 @@ BEGIN
                 OBLIGACIONES_FUENTE NUMBER(10) DEFAULT 0                NOT NULL,
                 PAGOS_FUENTE        NUMBER(10) DEFAULT 0                NOT NULL,
                 FECHA_RESPALDO      TIMESTAMP WITH TIME ZONE DEFAULT SYSTIMESTAMP NOT NULL,
-                USUARIO             VARCHAR2(120 CHAR),
+                USUARIO_ID          NUMBER(19),
                 VERIFICADO_EN       TIMESTAMP WITH TIME ZONE,
                 INTEGRO             CHAR(1 CHAR),
                 CONSTRAINT PK_NV_RESPALDO_ARCHIVO PRIMARY KEY (RESPALDO_ID),
@@ -145,6 +150,8 @@ END;
 
 -- =============================================================================
 -- 4. NV_CONCEPTO_JURIDICO (RF56, guia C-41)
+--    Sin restriccion UNIQUE en NUMERO_OBLIGACION para permitir conceptos
+--    sucesivos (revision o actualizacion del concepto sobre una obligacion).
 -- =============================================================================
 
 DECLARE
@@ -162,20 +169,20 @@ BEGIN
                 REFERENCIA          VARCHAR2(80 CHAR)                   NOT NULL,
                 FECHA               DATE                                NOT NULL,
                 OBSERVACION         VARCHAR2(200 CHAR),
-                REGISTRADO_POR      VARCHAR2(120 CHAR),
+                USUARIO_ID          NUMBER(19),
                 FECHA_REGISTRO      TIMESTAMP WITH TIME ZONE DEFAULT SYSTIMESTAMP NOT NULL,
                 CONSTRAINT PK_NV_CONCEPTO_JURIDICO PRIMARY KEY (CONCEPTO_ID),
-                CONSTRAINT UK_NV_CJ_NUM_OBLIG UNIQUE (NUMERO_OBLIGACION),
                 CONSTRAINT FK_NV_CJ_OBLIGACION FOREIGN KEY (OBLIGACION_ID)
                     REFERENCES NEXOVOLT.NV_OBLIGACION (OBLIGACION_ID),
                 CONSTRAINT CK_NV_CJ_DECISION CHECK (DECISION IN (''REPORTAR'', ''NO_REPORTAR''))
             )';
+        EXECUTE IMMEDIATE 'CREATE INDEX NEXOVOLT.IX_NV_CJ_NUM_OBLIG ON NEXOVOLT.NV_CONCEPTO_JURIDICO (NUMERO_OBLIGACION)';
     END IF;
 END;
 /
 
 -- =============================================================================
--- 5. NV_PARAMETRO_SCORE (RF40, RF42)
+-- 5. NV_PARAMETRO_SCORE (RF40, RF41, RF42)
 -- =============================================================================
 
 DECLARE
@@ -186,14 +193,14 @@ BEGIN
     IF v_count = 0 THEN
         EXECUTE IMMEDIATE '
             CREATE TABLE NEXOVOLT.NV_PARAMETRO_SCORE (
-                PARAMETRO_SCORE_ID  NUMBER(1) DEFAULT 1                 NOT NULL,
+                PARAMETRO_SCORE_ID  NUMBER(19) DEFAULT 1                NOT NULL,
                 PESO_VECES_MORA     NUMBER(3) DEFAULT 35                NOT NULL,
                 PESO_MONTO_PROMEDIO NUMBER(3) DEFAULT 25                NOT NULL,
                 PESO_TENDENCIA      NUMBER(3) DEFAULT 25                NOT NULL,
                 PESO_PAGOS_PARCIALES NUMBER(3) DEFAULT 15               NOT NULL,
                 UMBRAL              NUMBER(3) DEFAULT 60                NOT NULL,
                 POR_CONFIRMAR       CHAR(1 CHAR) DEFAULT ''S''          NOT NULL,
-                ACTUALIZADO_POR     VARCHAR2(120 CHAR),
+                USUARIO_ID          NUMBER(19),
                 FECHA_ACTUALIZACION TIMESTAMP WITH TIME ZONE,
                 CONSTRAINT PK_NV_PARAMETRO_SCORE PRIMARY KEY (PARAMETRO_SCORE_ID),
                 CONSTRAINT CK_NV_PS_UNICO CHECK (PARAMETRO_SCORE_ID = 1),
@@ -218,12 +225,12 @@ WHEN NOT MATCHED THEN
     INSERT (
         PARAMETRO_SCORE_ID, PESO_VECES_MORA, PESO_MONTO_PROMEDIO,
         PESO_TENDENCIA, PESO_PAGOS_PARCIALES, UMBRAL, POR_CONFIRMAR,
-        ACTUALIZADO_POR, FECHA_ACTUALIZACION
+        USUARIO_ID, FECHA_ACTUALIZACION
     )
     VALUES (1, 35, 25, 25, 15, 60, 'S', NULL, NULL);
 
 -- =============================================================================
--- 6. NV_PARAMETRO_SCORE_HIST (RF42)
+-- 6. NV_PARAMETRO_SCORE_HIST (RF41, RF42)
 -- =============================================================================
 
 DECLARE
@@ -236,7 +243,7 @@ BEGIN
             CREATE TABLE NEXOVOLT.NV_PARAMETRO_SCORE_HIST (
                 HISTORIAL_ID        NUMBER(19)                          NOT NULL,
                 FECHA               TIMESTAMP WITH TIME ZONE DEFAULT SYSTIMESTAMP NOT NULL,
-                USUARIO             VARCHAR2(120 CHAR)                  NOT NULL,
+                USUARIO_ID          NUMBER(19)                          NOT NULL,
                 PESO_VECES_MORA     NUMBER(3)                           NOT NULL,
                 PESO_MONTO_PROMEDIO NUMBER(3)                           NOT NULL,
                 PESO_TENDENCIA      NUMBER(3)                           NOT NULL,
