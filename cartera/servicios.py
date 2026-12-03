@@ -575,6 +575,7 @@ _REGLAS = {
     "SALDO_MAYOR_VALOR_INICIAL": ("Saldo frente al valor inicial", ["RF52"], "valor_saldo"),
     "VALOR_FUERA_DE_RANGO": ("Valores entre $10.000 y $99 millones", ["RF51"], "valor_saldo"),
     "EDAD_ALTA_SIN_EXIGIBILIDAD": ("Edad 12 a 14 con fecha de exigibilidad", ["RF49"], "fecha_limite_pago"),
+    "AVISO_PREVIO": ("Notificación previa al deudor", ["RF36"], None),
     "VALORES_EN_MILES": ("Valores en miles de pesos", ["RF51"], None),
     "ENTIDAD_CON_MARCADOR": ("Datos de la entidad", ["RF57"], None),
 }
@@ -590,6 +591,7 @@ _DETALLE_MILES = (
 )
 # Mensajes de V_VALIDACION_CORTE que se reemplazan antes de mostrarlos (la vista vive en Oracle).
 _MENSAJES_FIJOS = {
+    "AVISO_PREVIO": "La obligación requiere una notificación previa con el plazo mínimo cumplido.",
     "ENTIDAD_CON_MARCADOR": (
         "Los datos de la entidad ante TransUnion todavía son provisionales: el archivo saldrá "
         "no apto para envío hasta que el Administrador los cambie en «Datos de la Entidad»."
@@ -649,6 +651,20 @@ def _evaluar_reglas(corte_id):
             "mensaje": "Falta ejecutar la actualización mensual de este corte.",
             "obligacion_id": None, "numero_obligacion": None, "campo": None,
         })
+
+    from ciclo.cumplimiento import cumplimiento_corte
+
+    for obligacion in cumplimiento_corte(corte_id, conexion=connection):
+        if (obligacion["en_mora"] and not obligacion["reportada_en_negativo"]
+                and obligacion["situacion_aviso"] != "A_TIEMPO"):
+            resultados.append({
+                "regla": "AVISO_PREVIO",
+                "severidad": "CORRECTIVA",
+                "mensaje": _MENSAJES_FIJOS["AVISO_PREVIO"],
+                "obligacion_id": obligacion["obligacion_id"],
+                "numero_obligacion": obligacion["numero_obligacion"],
+                "campo": None,
+            })
     return resultados
 
 

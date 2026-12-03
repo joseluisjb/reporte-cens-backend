@@ -51,17 +51,17 @@ def _aviso(id_, fecha, estado="ENTREGADO"):
 
 def test_aviso_con_20_dias_o_mas_esta_a_tiempo():
     situacion, aviso, desde = cumplimiento.situacion_aviso(
-        [_aviso(1, date(2026, 10, 11))], CORTE, 20
+        [_aviso(1, date(2026, 10, 2))], CORTE, 20
     )
     assert situacion == "A_TIEMPO"
     assert aviso["id"] == 1
-    assert desde == date(2026, 10, 31)
+    assert desde == date(2026, 10, 30)
 
 
 def test_aviso_con_menos_de_20_dias_esta_fuera_de_plazo():
-    situacion, _, desde = cumplimiento.situacion_aviso([_aviso(1, date(2026, 10, 12))], CORTE, 20)
+    situacion, _, desde = cumplimiento.situacion_aviso([_aviso(1, date(2026, 10, 5))], CORTE, 20)
     assert situacion == "FUERA_DE_PLAZO"
-    assert desde == date(2026, 11, 1)
+    assert desde == date(2026, 11, 2)
 
 
 def test_aviso_rebotado_no_cuenta_pero_uno_anterior_valido_si():
@@ -78,7 +78,19 @@ def test_solo_rebotados_y_sin_avisos():
 
 def test_el_plazo_sale_del_parametro():
     situacion, _, _ = cumplimiento.situacion_aviso([_aviso(1, date(2026, 10, 20))], CORTE, 10)
-    assert situacion == "A_TIEMPO"
+    assert situacion == "FUERA_DE_PLAZO"
+
+
+def test_dias_habiles_excluyen_fines_de_semana():
+    assert cumplimiento.dias_habiles_entre(date(2026, 10, 2), date(2026, 10, 5)) == 1
+
+
+def test_aviso_reciente_inicia_nuevo_plazo_aunque_exista_uno_anterior():
+    avisos = [
+        _aviso(1, date(2026, 8, 1)),
+        _aviso(2, date(2026, 10, 30)),
+    ]
+    assert cumplimiento.situacion_aviso(avisos, date(2026, 11, 2), 20)[0] == "FUERA_DE_PLAZO"
 
 
 @pytest.mark.parametrize("exigibilidad, reportada, en_mora, esperado", [
@@ -156,7 +168,7 @@ def test_cumplimiento_con_aviso_a_tiempo_y_sin_alerta_puede_reportarse():
              "estado": "ENTREGADO", "enviado_por": None}
     resultado, _ = _cumplimiento(_fila_corte(dias_mora=47), avisos=[aviso])
     assert resultado["situacion_aviso"] == "A_TIEMPO"
-    assert resultado["puede_reportar_desde"] == "2026-10-05"
+    assert resultado["puede_reportar_desde"] == "2026-10-13"
     assert resultado["alerta_juridica"] is None
     assert resultado["retencion"] is None
     assert resultado["avisos"][0]["fecha"] == "2026-09-15"

@@ -4,21 +4,27 @@ Lo usan la consulta de una obligación (RF32, `GET /obligaciones/{id}/cumplimien
 complementarios (RF33). Las reglas son las de la guía (`docs/CAMBIOS_GUIA_TU.md` del frontend):
 
 - Aviso previo (RF36, C-39): entre el aviso y el corte deben pasar al menos `PLAZO_AVISO_PREVIO` días
-  calendario (20 por la Ley 2157; parámetro de NV_PARAMETRO). Un aviso rebotado no cuenta.
+  hábiles de lunes a viernes (20 por defecto; parámetro de NV_PARAMETRO). Un aviso rebotado no cuenta.
 - Revisión jurídica (RF56 propuesto, C-41): alerta si el primer reporte negativo llegaría más de 18
   meses después de la fecha de exigibilidad, o si pasaron 8 años o más (dato caducado).
 - Retención: una obligación en mora sin aviso a tiempo, o con alerta jurídica sin un concepto que
   autorice reportar, no va en el archivo de ese corte.
 
-Las rutas para enviar avisos (RF36, RF37) y registrar conceptos (RF56) no están aquí: son de la parte
-de aviso previo y revisión jurídica. Este módulo solo lee NV_AVISO_PREVIO y NV_CONCEPTO_JURIDICO
-(script 28).
+El endpoint de envío usa `NV_AVISO_PREVIO` y el backend de Apps Script configurado en Django. Los
+festivos colombianos no se descuentan porque el proyecto todavía no define una fuente de festivos.
+La revisión jurídica sigue siendo de lectura mediante `NV_CONCEPTO_JURIDICO` (script 28).
 """
 from datetime import timedelta
 
-from django.db import connection
+from django.conf import settings
+from django.core.exceptions import ValidationError
+from django.core.mail import EmailMessage
+from django.core.validators import validate_email
+from django.db import connection, transaction
 
-from config.formatos import fecha_str
+from config.bitacora import registrar_bitacora, tolerar_fallo_bitacora
+from config.correo_apps_script import AppsScriptEmailBackend
+from config.formatos import enmascarar_correo, fecha_str, hoy_bogota
 from usuarios.models import Usuario
 
 PLAZO_AVISO_POR_DEFECTO = 20
@@ -44,19 +50,45 @@ def _como_fecha(valor):
 def situacion_aviso(avisos, fecha_corte, plazo):
     """A_TIEMPO, FUERA_DE_PLAZO, REBOTADO o SIN_AVISO para un corte.
 
-    `avisos`: dicts con `id`, `fecha` (date) y `estado`. Devuelve (situacion, aviso, puede_reportar_desde).
+    El plazo se cuenta en días hábiles de lunes a viernes, sin calendario festivo.
+    `avisos`: dicts con `id`, `fecha` (date) y `estado`.
     """
-    limite = fecha_corte - timedelta(days=plazo)
     ordenados = sorted(avisos, key=lambda a: (a["fecha"], a["id"]), reverse=True)
     validos = [a for a in ordenados if a["estado"] != "REBOTADO"]
-    a_tiempo = next((a for a in validos if a["fecha"] <= limite), None)
-    if a_tiempo:
-        return "A_TIEMPO", a_tiempo, a_tiempo["fecha"] + timedelta(days=plazo)
     if validos:
-        return "FUERA_DE_PLAZO", validos[0], validos[0]["fecha"] + timedelta(days=plazo)
+        ultimo = validos[0]
+        puede_reportar_desde = sumar_dias_habiles(ultimo["fecha"], plazo)
+        situacion = (
+            "A_TIEMPO"
+            if dias_habiles_entre(ultimo["fecha"], fecha_corte) >= plazo
+            else "FUERA_DE_PLAZO"
+        )
+        return situacion, ultimo, puede_reportar_desde
     if ordenados:
         return "REBOTADO", ordenados[0], None
     return "SIN_AVISO", None, None
+
+
+def dias_habiles_entre(desde, hasta):
+    """Cuenta lunes a viernes en (desde, hasta], sin incluir festivos."""
+    dias = 0
+    fecha = desde + timedelta(days=1)
+    while fecha <= hasta:
+        if fecha.weekday() < 5:
+            dias += 1
+        fecha += timedelta(days=1)
+    return dias
+
+
+def sumar_dias_habiles(desde, cantidad):
+    """Avanza `cantidad` días de lunes a viernes, sin incluir festivos."""
+    fecha = desde
+    transcurridos = 0
+    while transcurridos < cantidad:
+        fecha += timedelta(days=1)
+        if fecha.weekday() < 5:
+            transcurridos += 1
+    return fecha
 
 
 def meses_entre(desde, hasta):
@@ -100,8 +132,8 @@ def enmascarar_contacto(medio, contacto):
 
 # ── Lecturas ──────────────────────────────────────────────────────────────────
 
-def plazo_aviso():
-    with connection.cursor() as cursor:
+def plazo_aviso(conexion=None):
+    with (conexion or connection).cursor() as cursor:
         cursor.execute(
             "SELECT VALOR FROM NEXOVOLT.NV_PARAMETRO WHERE CLAVE = %s", ["PLAZO_AVISO_PREVIO"]
         )
@@ -149,7 +181,7 @@ def avisos_de(numero_obligacion):
         return _filas_a_avisos(cursor.fetchall())
 
 
-def listar_avisos(numeros=None):
+def listar_avisos(numeros=None, conexion=None):
     """Todos los avisos (o los de esos números), del más reciente al más antiguo."""
     sql, params = _SQL_AVISOS, []
     if numeros is not None:
@@ -157,14 +189,14 @@ def listar_avisos(numeros=None):
             return []
         sql += "WHERE NUMERO_OBLIGACION IN (" + ", ".join(["%s"] * len(numeros)) + ") "
         params = list(numeros)
-    with connection.cursor() as cursor:
+    with (conexion or connection).cursor() as cursor:
         cursor.execute(sql + "ORDER BY FECHA DESC, AVISO_ID DESC", params)
         return _filas_a_avisos(cursor.fetchall())
 
 
-def conceptos_juridicos():
+def conceptos_juridicos(conexion=None):
     """El concepto más reciente de cada número de obligación."""
-    with connection.cursor() as cursor:
+    with (conexion or connection).cursor() as cursor:
         cursor.execute(
             "SELECT NUMERO_OBLIGACION, DECISION, REFERENCIA, FECHA, OBSERVACION, USUARIO_ID "
             "FROM NEXOVOLT.NV_CONCEPTO_JURIDICO ORDER BY FECHA_REGISTRO, CONCEPTO_ID"
@@ -287,20 +319,21 @@ def aviso_a_contrato(aviso):
     return {**aviso, "fecha": fecha_str(aviso["fecha"])}
 
 
-def cumplimiento_corte(corte_id):
+def cumplimiento_corte(corte_id, conexion=None):
     """Cada obligación del corte con su situación de aviso, alerta jurídica y retención (RF33)."""
-    with connection.cursor() as cursor:
+    conexion = conexion or connection
+    with conexion.cursor() as cursor:
         cursor.execute(_SQL_FILAS_CORTE + "ORDER BY o.NUMERO_OBLIGACION_TU", [corte_id])
         filas = cursor.fetchall()
     obligaciones = [_fila_a_obligacion(f) for f in filas]
     if not obligaciones:
         return []
-    avisos = listar_avisos([o["numero_obligacion"] for o in obligaciones])
+    avisos = listar_avisos([o["numero_obligacion"] for o in obligaciones], conexion=conexion)
     por_numero = {}
     for aviso in avisos:
         por_numero.setdefault(aviso["numero_obligacion"], []).append(aviso)
-    conceptos = conceptos_juridicos()
-    plazo = plazo_aviso()
+    conceptos = conceptos_juridicos(conexion=conexion)
+    plazo = plazo_aviso(conexion=conexion)
     resultado = []
     for o in obligaciones:
         concepto = conceptos.get(o["numero_obligacion"])
@@ -310,3 +343,118 @@ def cumplimiento_corte(corte_id):
             "concepto_juridico": concepto,
         })
     return resultado
+
+
+class AvisoVigente(Exception):
+    pass
+
+
+class CorreoNoDisponible(Exception):
+    pass
+
+
+class EnvioAvisoFallido(Exception):
+    pass
+
+
+class AvisoNoRequerido(Exception):
+    pass
+
+
+def notificar_previa(obligacion_id, usuario=None):
+    """Envía un aviso para un primer reporte en mora y lo registra en NV_AVISO_PREVIO."""
+    usuario_id = getattr(usuario, "pk", None)
+    hoy = hoy_bogota()
+    with transaction.atomic():
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT NUMERO_OBLIGACION_TU FROM NEXOVOLT.NV_OBLIGACION "
+                "WHERE OBLIGACION_ID = %s FOR UPDATE",
+                [obligacion_id],
+            )
+            obligacion = cursor.fetchone()
+        if obligacion is None:
+            raise ObligacionNoEncontrada()
+        numero = obligacion[0]
+
+        corte_id = _ultimo_corte_ciclo()
+        if corte_id is None:
+            raise AvisoNoRequerido()
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT CORREO, ESTADO_TU, VALOR_MORA, PRIMER_REPORTE "
+                "FROM NEXOVOLT.NV_REPORTE_DETALLE "
+                "WHERE CORTE_ID = %s AND OBLIGACION_ID = %s",
+                [corte_id, obligacion_id],
+            )
+            reporte = cursor.fetchone()
+        if (reporte is None or not reporte[2]
+                or reporte[2] <= 0 or reporte[3] != "S" or reporte[1] in _ESTADOS_CIERRE):
+            raise AvisoNoRequerido()
+        correo = str(reporte[0] or "").strip()
+        try:
+            validate_email(correo)
+        except ValidationError as exc:
+            raise CorreoNoDisponible() from exc
+        if len(correo) > 150:
+            raise CorreoNoDisponible()
+
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT FECHA FROM NEXOVOLT.NV_AVISO_PREVIO "
+                "WHERE OBLIGACION_ID = %s AND MEDIO = 'CORREO' "
+                "AND ESTADO IN ('ENVIADO', 'ENTREGADO') "
+                "ORDER BY FECHA DESC, AVISO_ID DESC FETCH FIRST 1 ROW ONLY",
+                [obligacion_id],
+            )
+            aviso_anterior = cursor.fetchone()
+        plazo = plazo_aviso()
+        if aviso_anterior:
+            fecha_anterior = _como_fecha(aviso_anterior[0])
+            if dias_habiles_entre(fecha_anterior, hoy) < plazo:
+                raise AvisoVigente()
+
+        mensaje = EmailMessage(
+            subject="Aviso previo de reporte de obligación",
+            body=(
+                f"CENS le informa que la obligación {numero} presenta una mora pendiente. "
+                "Si ya realizó el pago o requiere información, comuníquese con CENS."
+            ),
+            from_email=settings.DEFAULT_FROM_EMAIL,
+            to=[correo],
+        )
+        try:
+            enviados = AppsScriptEmailBackend().send_messages([mensaje])
+        except (OSError, TimeoutError) as exc:
+            raise EnvioAvisoFallido() from exc
+        if enviados != 1:
+            raise EnvioAvisoFallido()
+
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT NEXOVOLT.SEQ_NV_AVISO_PREVIO.NEXTVAL FROM DUAL")
+            aviso_id = cursor.fetchone()[0]
+            cursor.execute(
+                "INSERT INTO NEXOVOLT.NV_AVISO_PREVIO "
+                "(AVISO_ID, OBLIGACION_ID, NUMERO_OBLIGACION, FECHA, MEDIO, CONTACTO, "
+                "ESTADO, USUARIO_ID) "
+                "VALUES (%s, %s, %s, %s, 'CORREO', %s, 'ENVIADO', %s)",
+                [aviso_id, obligacion_id, numero, hoy, correo, usuario_id],
+            )
+
+    with tolerar_fallo_bitacora("AVISO_PREVIO_ENVIADO"):
+        registrar_bitacora(
+            "AVISO_PREVIO_ENVIADO",
+            "NV_AVISO_PREVIO",
+            aviso_id,
+            f"Obligación: {numero}; medio: CORREO",
+            usuario=usuario,
+        )
+    return {
+        "id": aviso_id,
+        "obligacion_id": obligacion_id,
+        "numero_obligacion": numero,
+        "fecha": fecha_str(hoy),
+        "medio": "CORREO",
+        "contacto": enmascarar_correo(correo),
+        "estado": "ENVIADO",
+    }

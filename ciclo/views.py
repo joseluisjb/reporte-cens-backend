@@ -155,6 +155,34 @@ class ObligacionesViewSet(viewsets.ViewSet):
         except cumplimiento.ObligacionNoEncontrada:
             return Response(_NO_ENCONTRADA, status=status.HTTP_404_NOT_FOUND)
 
+    @action(detail=True, methods=["post"], url_path="notificar-previa")
+    def notificar_previa(self, request, pk=None):
+        try:
+            aviso = cumplimiento.notificar_previa(int(pk), usuario=request.user)
+        except cumplimiento.ObligacionNoEncontrada:
+            return Response(_NO_ENCONTRADA, status=status.HTTP_404_NOT_FOUND)
+        except cumplimiento.AvisoNoRequerido:
+            return Response({
+                "estado": "NO_REQUERIDA",
+                "detail": "La obligación no requiere notificación previa.",
+            })
+        except cumplimiento.CorreoNoDisponible:
+            return Response(
+                {"detail": "La obligación no tiene un correo válido para la notificación previa."},
+                status=status.HTTP_409_CONFLICT,
+            )
+        except cumplimiento.AvisoVigente:
+            return Response(
+                {"detail": "Ya existe una notificación previa vigente para esta obligación."},
+                status=status.HTTP_409_CONFLICT,
+            )
+        except cumplimiento.EnvioAvisoFallido:
+            return Response(
+                {"detail": "No fue posible enviar la notificación previa. Intenta de nuevo."},
+                status=status.HTTP_502_BAD_GATEWAY,
+            )
+        return Response(aviso, status=status.HTTP_201_CREATED)
+
     @action(detail=False, methods=["get"])
     def resumen(self, request):
         resultado = servicios.obtener_resumen_obligaciones()

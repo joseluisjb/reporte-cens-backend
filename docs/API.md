@@ -962,7 +962,11 @@ Archivos para TransUnion de los cortes en que está la obligación, del más rec
 
 #### GET /api/obligaciones/{id}/cumplimiento/
 
-Situación de la obligación en el último corte con ciclo: `en_mora`, `situacion_aviso` (`A_TIEMPO`, `FUERA_DE_PLAZO`, `REBOTADO`, `SIN_AVISO` o `null` si no está en mora), `puede_reportar_desde`, `alerta_juridica` (`PRIMER_REPORTE_TARDIO` a más de 18 meses de la exigibilidad sin reporte negativo previo, `DATO_CADUCADO` a 8 años o más), `concepto_juridico`, `retencion` (`AVISO_PREVIO`, `REVISION_JURIDICA` o `null`) y `avisos` con el contacto enmascarado. El plazo del aviso es el parámetro `PLAZO_AVISO_PREVIO` (20 días calendario si no existe). Lee `NV_AVISO_PREVIO` y `NV_CONCEPTO_JURIDICO` (`config/sql/28_hu_e_tablas.sql`). Las reglas están en `ciclo/cumplimiento.py`.
+Situación de la obligación en el último corte con ciclo: `en_mora`, `situacion_aviso` (`A_TIEMPO`, `FUERA_DE_PLAZO`, `REBOTADO`, `SIN_AVISO` o `null` si no está en mora), `puede_reportar_desde`, `alerta_juridica` (`PRIMER_REPORTE_TARDIO` a más de 18 meses de la exigibilidad sin reporte negativo previo, `DATO_CADUCADO` a 8 años o más), `concepto_juridico`, `retencion` (`AVISO_PREVIO`, `REVISION_JURIDICA` o `null`) y `avisos` con el contacto enmascarado. El plazo del aviso es el parámetro `PLAZO_AVISO_PREVIO` (20 días hábiles de lunes a viernes si no existe; no se excluyen festivos). Lee `NV_AVISO_PREVIO` y `NV_CONCEPTO_JURIDICO` (`config/sql/28_hu_e_tablas.sql`). Las reglas están en `ciclo/cumplimiento.py`.
+
+#### POST /api/obligaciones/{id}/notificar-previa/
+
+Envía el aviso por correo a través de `AppsScriptEmailBackend` y registra el resultado en `NV_AVISO_PREVIO`. Solo aplica a una obligación en mora en su primer reporte y con correo válido. Devuelve `409` si falta el correo o ya hay un aviso vigente (menos de `PLAZO_AVISO_PREVIO` días hábiles); ante fallo del proveedor devuelve `502` y no registra el aviso como enviado. Si el aviso no aplica, devuelve `200` con `estado: "NO_REQUERIDA"`. El contacto se devuelve enmascarado. La validación del corte también bloquea obligaciones retenidas por falta de aviso oportuno.
 
 **Rol requerido**: `ANALISTA_CARTERA` · **Errores**: `404` si la obligación no existe.
 
