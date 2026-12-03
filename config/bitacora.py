@@ -56,6 +56,7 @@ EVENTOS = {
     "CONSULTA_REPORTE": ("Consulta de reporte enviado", "consulta", "Extracción"),
     "CONSULTA_DEUDORES": ("Consulta de deudores", "consulta", "Extracción"),
     "CONSULTA_DEUDOR": ("Consulta de historial de deudor", "consulta", "Extracción"),
+    "REPORTE_COMPLEMENTARIO_GENERADO": ("Reporte complementario generado", "exportacion", "Extracción"),
     "NOVEDAD_REGISTRADA": ("Novedad registrada", "creacion", "Novedades en Línea"),
     "NOVEDAD_GESTIONADA": ("Novedad gestionada", "modificacion", "Novedades en Línea"),
     "NOVEDAD_RECHAZADA": ("Novedad rechazada", "modificacion", "Novedades en Línea"),

@@ -1,3 +1,4 @@
+from django.http import HttpResponse
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
@@ -6,7 +7,7 @@ from rest_framework.views import APIView
 from config.formatos import fecha_str
 from config.paginacion import parsear_paginacion
 from usuarios.permisos import EsAnalista
-from ciclo import servicios
+from ciclo import cumplimiento, reportes_complementarios, servicios
 from ciclo.serializers import (
     CicloCreateSerializer,
     CicloResumenSerializer,
@@ -77,6 +78,9 @@ class CicloViewSet(viewsets.ViewSet):
         return Response(CicloDetalleSerializer(ciclo).data)
 
 
+_NO_ENCONTRADA = {"detail": "Obligación no encontrada."}
+
+
 class ObligacionesViewSet(viewsets.ViewSet):
     permission_classes = [EsAnalista]
     lookup_value_regex = r"\d+"
@@ -135,6 +139,22 @@ class ObligacionesViewSet(viewsets.ViewSet):
             ).data,
         })
 
+    @action(detail=True, methods=["get"])
+    def reportes(self, request, pk=None):
+        """RF32: archivos para TransUnion en que se incluyó la obligación."""
+        try:
+            return Response(servicios.reportes_de_obligacion(int(pk)))
+        except servicios.ObligacionNoEncontrada:
+            return Response(_NO_ENCONTRADA, status=status.HTTP_404_NOT_FOUND)
+
+    @action(detail=True, methods=["get"])
+    def cumplimiento(self, request, pk=None):
+        """RF32, RF36, RF37, RF56: aviso previo, revisión jurídica y retención en el último corte."""
+        try:
+            return Response(cumplimiento.obtener_cumplimiento(int(pk)))
+        except cumplimiento.ObligacionNoEncontrada:
+            return Response(_NO_ENCONTRADA, status=status.HTTP_404_NOT_FOUND)
+
     @action(detail=False, methods=["get"])
     def resumen(self, request):
         resultado = servicios.obtener_resumen_obligaciones()
@@ -178,3 +198,75 @@ class PanelView(APIView):
 
     def get(self, request):
         return Response(servicios.obtener_panel_resumen())
+
+
+class ReportesComplementariosViewSet(viewsets.ViewSet):
+    """RF33, pantalla 17: reportes de consulta en Excel o PDF. Solo el Analista de Cartera."""
+    permission_classes = [EsAnalista]
+    lookup_value_regex = r"\d+"
+
+    @action(detail=False, methods=["get"])
+    def tipos(self, request):
+        corte_id = request.query_params.get("corte_id")
+        if corte_id is not None and not corte_id.isdigit():
+            return Response(
+                {"corte_id": ["Indica el id numérico del corte."]},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        try:
+            return Response(reportes_complementarios.tipos_disponibles(
+                int(corte_id) if corte_id is not None else None
+            ))
+        except reportes_complementarios.CorteNoEncontrado:
+            return Response(_CORTE_NO_ENCONTRADO, status=status.HTTP_404_NOT_FOUND)
+
+    def list(self, request):
+        return Response(reportes_complementarios.listar_reportes())
+
+    def create(self, request):
+        datos = request.data if isinstance(request.data, dict) else {}
+        tipo, formato = datos.get("tipo"), datos.get("formato")
+        corte_id, obligacion_id = datos.get("corte_id"), datos.get("obligacion_id")
+        es_historico = tipo == reportes_complementarios.HISTORICO
+
+        errores = {}
+        if tipo not in reportes_complementarios.TIPOS and not es_historico:
+            errores["tipo"] = ["Elige un tipo de reporte."]
+        if formato not in reportes_complementarios.FORMATOS:
+            errores["formato"] = ["Elige Excel o PDF."]
+        if es_historico and not _es_entero(obligacion_id):
+            errores["obligacion_id"] = ["Indica la obligación."]
+        if corte_id is not None and not _es_entero(corte_id):
+            errores["corte_id"] = ["Indica el id numérico del corte."]
+        if errores:
+            return Response(errores, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            reporte = reportes_complementarios.generar_reporte(
+                tipo, formato, corte_id=corte_id, obligacion_id=obligacion_id, usuario=request.user,
+            )
+        except reportes_complementarios.CorteNoEncontrado:
+            return Response(_CORTE_NO_ENCONTRADO, status=status.HTTP_404_NOT_FOUND)
+        except (reportes_complementarios.ObligacionNoEncontrada,
+                servicios.ObligacionNoEncontrada):
+            return Response(_NO_ENCONTRADA, status=status.HTTP_404_NOT_FOUND)
+        return Response(reporte, status=status.HTTP_201_CREATED)
+
+    @action(detail=True, methods=["get"])
+    def descarga(self, request, pk=None):
+        try:
+            nombre, tipo, contenido = reportes_complementarios.contenido_reporte(int(pk))
+        except reportes_complementarios.ReporteNoEncontrado:
+            return Response(
+                {"detail": "Reporte no encontrado."}, status=status.HTTP_404_NOT_FOUND
+            )
+        respuesta = HttpResponse(contenido, content_type=tipo)
+        respuesta["Content-Disposition"] = f'attachment; filename="{nombre}"'
+        return respuesta
+
+
+_CORTE_NO_ENCONTRADO = {"detail": "Corte no encontrado."}
+
+
+def _es_entero(valor):
+    return isinstance(valor, int) and not isinstance(valor, bool) and valor > 0

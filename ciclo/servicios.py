@@ -5,7 +5,7 @@ from django.db import connection, transaction
 from cartera.archivo_plano import fecha_exigibilidad
 from config.bitacora import registrar_bitacora, tolerar_fallo_bitacora
 from config.estados_tu import nombre_estado
-from config.formatos import ahora_para_bd, enmascarar_identificacion, fecha_str
+from config.formatos import ahora_para_bd, enmascarar_identificacion, fecha_str, timestamp_str
 from usuarios.models import Usuario
 
 logger = logging.getLogger(__name__)
@@ -1300,12 +1300,17 @@ def obtener_matriz():
 
 def listar_obligaciones(
     limite, desplazamiento,
-    estado_tu=None, eliminada=False, cuotas_mora_min=None, q=None, abierta=False
+    estado_tu=None, eliminada=False, cuotas_mora_min=None, q=None, abierta=False, corte_id=None,
 ):
+    """`q` busca por número, titular o últimos dígitos de la identificación (RF32).
+
+    `corte_id` (RF33) lee las filas de ese corte en vez del último ciclo. `eliminada=None` no
+    filtra por eliminación.
+    """
     if estado_tu is not None and estado_tu not in _ESTADOS_VALIDOS:
         raise ValueError(f"Estado no válido: {estado_tu}")
 
-    ultimo_corte = _obtener_ultimo_corte_ciclo()
+    ultimo_corte = corte_id if corte_id is not None else _obtener_ultimo_corte_ciclo()
     if ultimo_corte is None:
         return {"total": 0, "resultados": []}
 
@@ -1315,7 +1320,7 @@ def listar_obligaciones(
     # RF50: filtrar por estado de eliminación; ?abierta=true lo sobreescribe (RF18)
     if abierta:
         where += " AND rd.ESTADO_TU NOT IN ('02', '07') AND NVL(o.ELIMINADA, 'N') = 'N'"
-    else:
+    elif eliminada is not None:
         where += " AND NVL(o.ELIMINADA, 'N') = %s"
         params.append("S" if eliminada else "N")
 
@@ -1327,10 +1332,16 @@ def listar_obligaciones(
         where += " AND rd.CUOTAS_MORA >= %s"
     if q is not None:
         params.extend([q, q])
-        where += (
-            " AND (o.NUMERO_OBLIGACION_TU LIKE '%%' || %s || '%%'"
-            " OR UPPER(rd.NOMBRE_TITULAR) LIKE '%%' || UPPER(%s) || '%%')"
+        condicion = (
+            "o.NUMERO_OBLIGACION_TU LIKE '%%' || %s || '%%'"
+            " OR UPPER(rd.NOMBRE_TITULAR) LIKE '%%' || UPPER(%s) || '%%'"
         )
+        # RF32 (0.11): con solo dígitos, también los últimos de la identificación. Se compara con el
+        # número real y la respuesta sigue enmascarada; la cédula completa nunca va en la URL.
+        if q.isdigit():
+            params.append(q)
+            condicion += " OR rd.NUMERO_IDENTIFICACION LIKE '%%' || %s"
+        where += f" AND ({condicion})"
 
     base = (
         "FROM NEXOVOLT.NV_OBLIGACION o "
@@ -1382,6 +1393,41 @@ def listar_obligaciones(
         for r in filas
     ]
     return {"total": total, "resultados": resultados}
+
+
+# ── RF32: archivos en que se incluyó una obligación ─────────────────────────
+
+def reportes_de_obligacion(obligacion_id):
+    """ReporteDeObligacion del contrato: archivos de los cortes en que está la obligación."""
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT 1 FROM NEXOVOLT.NV_OBLIGACION WHERE OBLIGACION_ID = %s", [obligacion_id]
+        )
+        if cursor.fetchone() is None:
+            raise ObligacionNoEncontrada()
+        cursor.execute(
+            "SELECT a.ARCHIVO_ID, c.FECHA_CORTE, a.NOMBRE, a.FECHA_GENERACION, "
+            "NVL(a.APTO_ENVIO, 'N'), NVL(a.ENVIADO, 'N'), c.ESTADO "
+            "FROM NEXOVOLT.NV_ARCHIVO a "
+            "JOIN NEXOVOLT.NV_CORTE c ON c.CORTE_ID = a.CORTE_ID "
+            "WHERE EXISTS (SELECT 1 FROM NEXOVOLT.NV_REPORTE_DETALLE rd "
+            "WHERE rd.CORTE_ID = a.CORTE_ID AND rd.OBLIGACION_ID = %s) "
+            "ORDER BY a.FECHA_GENERACION DESC, a.ARCHIVO_ID DESC",
+            [obligacion_id],
+        )
+        filas = cursor.fetchall()
+    return [
+        {
+            "archivo_id": int(f[0]),
+            "fecha_corte": fecha_str(f[1]),
+            "nombre": f[2],
+            "fecha_generacion": timestamp_str(f[3]),
+            "apto_envio": f[4] == "S",
+            "enviado": f[5] == "S",
+            "estado_corte": f[6],
+        }
+        for f in filas
+    ]
 
 
 def obtener_obligacion(obligacion_id):

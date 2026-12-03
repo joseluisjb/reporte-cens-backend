@@ -950,6 +950,46 @@ Línea de tiempo de una obligación: todos los cortes no anulados en los que apa
 
 ---
 
+### Consulta de obligación (RF32, contrato 0.11, pantalla 16)
+
+`GET /api/obligaciones/?q=` busca por número, por titular y, si `q` trae solo dígitos, por los últimos dígitos de la identificación (se compara con el número real; la respuesta sigue enmascarada). La identificación completa no va en la URL.
+
+#### GET /api/obligaciones/{id}/reportes/
+
+Archivos para TransUnion de los cortes en que está la obligación, del más reciente al más antiguo: `archivo_id`, `fecha_corte`, `nombre`, `fecha_generacion`, `apto_envio`, `enviado` y `estado_corte`. Arreglo vacío si nunca se ha incluido.
+
+**Rol requerido**: `ANALISTA_CARTERA` · **Errores**: `404` si la obligación no existe.
+
+#### GET /api/obligaciones/{id}/cumplimiento/
+
+Situación de la obligación en el último corte con ciclo: `en_mora`, `situacion_aviso` (`A_TIEMPO`, `FUERA_DE_PLAZO`, `REBOTADO`, `SIN_AVISO` o `null` si no está en mora), `puede_reportar_desde`, `alerta_juridica` (`PRIMER_REPORTE_TARDIO` a más de 18 meses de la exigibilidad sin reporte negativo previo, `DATO_CADUCADO` a 8 años o más), `concepto_juridico`, `retencion` (`AVISO_PREVIO`, `REVISION_JURIDICA` o `null`) y `avisos` con el contacto enmascarado. El plazo del aviso es el parámetro `PLAZO_AVISO_PREVIO` (20 días calendario si no existe). Lee `NV_AVISO_PREVIO` y `NV_CONCEPTO_JURIDICO` (`config/sql/28_hu_e_tablas.sql`). Las reglas están en `ciclo/cumplimiento.py`.
+
+**Rol requerido**: `ANALISTA_CARTERA` · **Errores**: `404` si la obligación no existe.
+
+---
+
+### Reportes complementarios (RF33, contrato 0.11, pantalla 17)
+
+Reportes de consulta en Excel (`XLSX`) o `PDF`. Cada uno se guarda con su contenido en `NV_REPORTE_COMPLEMENTARIO` (`config/sql/29_nv_reporte_complementario.sql`) y queda en la auditoría como «Reporte complementario generado» (`exportacion`). Tipos: `RESUMEN_CARTERA`, `INCONSISTENCIAS` (validaciones del corte, respuestas de TransUnion y retenidas), `OBLIGACIONES_EN_MORA`, `DEUDORES_ALTO_RIESGO` (sin filas hasta que exista el score por deudor de RF40), `AVISOS_PREVIOS`, `REVISION_JURIDICA` e `HISTORICO_OBLIGACION`. Identificaciones y contactos enmascarados. **Rol requerido** en todas: `ANALISTA_CARTERA`.
+
+#### GET /api/reportes-complementarios/tipos/?corte_id=
+
+Los seis tipos de consulta con cuántas filas tendrían en el corte pedido (por defecto, el más reciente que no esté anulado) y la lista de `cortes` para elegir. **Errores**: `400` si `corte_id` no es numérico; `404` si el corte no existe.
+
+#### GET /api/reportes-complementarios/
+
+Reportes generados, del más reciente al más antiguo (`id`, `tipo`, `nombre`, `corte_id`, `fecha_corte`, `obligacion_id`, `formato`, `filas`, `generado_por`, `fecha_generacion`).
+
+#### POST /api/reportes-complementarios/
+
+Cuerpo `{ "tipo", "formato", "corte_id"?, "obligacion_id"? }`. `HISTORICO_OBLIGACION` exige `obligacion_id` y no usa el corte; los demás usan `corte_id` (por defecto, el último). Responde `201` con el reporte. **Errores**: `400` por campo; `404` si el corte o la obligación no existen.
+
+#### GET /api/reportes-complementarios/{id}/descarga/
+
+El archivo tal como se generó, con `Content-Disposition: attachment; filename="<tipo>_<AAAAMMDD>.xlsx|pdf"`. **Errores**: `404` si el reporte no existe.
+
+---
+
 ### Auditoría (RF30)
 
 Los registros se guardan en `NV_BITACORA`. Se generan solos cuando la acción termina bien (respuesta 2xx); una acción rechazada no deja registro. No se pueden editar ni borrar desde la API. El detalle nunca incluye contraseñas, tokens ni datos personales de deudores.
