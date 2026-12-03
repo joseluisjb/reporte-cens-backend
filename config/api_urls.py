@@ -13,7 +13,13 @@ from parametros.views import (
     HomologacionEstadoView,
 )
 from cartera.views import ArchivoViewSet, ExtraccionViewSet
-from ciclo.views import CicloViewSet, MatrizEstadosView, ObligacionesViewSet, PanelView
+from ciclo.views import (
+    CicloViewSet,
+    MatrizEstadosView,
+    ObligacionesViewSet,
+    PanelView,
+    ReportesComplementariosViewSet,
+)
 from novedades.views import EliminacionesViewSet, NovedadesViewSet
 from novedades.rectificaciones_views import RectificacionesViewSet
 from novedades.reclamos_views import ReclamosViewSet
@@ -45,6 +51,9 @@ router.register("eliminaciones", EliminacionesViewSet, basename="eliminacion")
 router.register("rectificaciones", RectificacionesViewSet, basename="rectificacion")
 router.register("reclamos", ReclamosViewSet, basename="reclamo")
 router.register("refinanciaciones", RefinanciacionesViewSet, basename="refinanciacion")
+router.register(
+    "reportes-complementarios", ReportesComplementariosViewSet, basename="reporte-complementario"
+)
 
 urlpatterns = [
     path("salud/", SaludView.as_view(), name="salud"),
