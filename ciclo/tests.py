@@ -648,6 +648,49 @@ def test_obligaciones_estado_invalido_devuelve_400():
     assert "estado_tu" in response.data
 
 
+def test_obligaciones_estado_alias_filtra_el_drilldown_del_dashboard():
+    factory = APIRequestFactory()
+    view = ObligacionesViewSet.as_view({"get": "list"})
+    request = factory.get("/obligaciones/", {"estado": "03"})
+    force_authenticate(request, user=usuario_con_rol("ANALISTA_CARTERA"))
+
+    with patch("ciclo.views.servicios.listar_obligaciones") as mock_lst:
+        mock_lst.return_value = {"total": 0, "resultados": []}
+        response = view(request)
+
+    assert response.status_code == 200
+    assert response.data == {"total": 0, "resultados": []}
+    mock_lst.assert_called_once_with(
+        20,
+        0,
+        estado_tu="03",
+        eliminada=False,
+        cuotas_mora_min=None,
+        q=None,
+        abierta=False,
+    )
+
+
+def test_obligaciones_estado_alias_invalido_devuelve_error_por_campo():
+    factory = APIRequestFactory()
+    view = ObligacionesViewSet.as_view({"get": "list"})
+    request = factory.get("/obligaciones/", {"estado": "99"})
+    force_authenticate(request, user=usuario_con_rol("ANALISTA_CARTERA"))
+    response = view(request)
+    assert response.status_code == 400
+    assert "estado" in response.data
+
+
+def test_obligaciones_rechaza_filtros_de_estado_con_valores_distintos():
+    factory = APIRequestFactory()
+    view = ObligacionesViewSet.as_view({"get": "list"})
+    request = factory.get("/obligaciones/", {"estado": "03", "estado_tu": "01"})
+    force_authenticate(request, user=usuario_con_rol("ANALISTA_CARTERA"))
+    response = view(request)
+    assert response.status_code == 400
+    assert "estado" in response.data
+
+
 def test_obligaciones_q_max_60_caracteres_devuelve_400():
     factory = APIRequestFactory()
     view = ObligacionesViewSet.as_view({"get": "list"})
