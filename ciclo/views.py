@@ -6,7 +6,7 @@ from rest_framework.views import APIView
 
 from config.formatos import fecha_str
 from config.paginacion import parsear_paginacion
-from usuarios.permisos import EsAnalista
+from usuarios.permisos import EsAdministrador, EsAnalista, EsAnalistaOAdministrador
 from ciclo import cumplimiento, reportes_complementarios, score_servicios, servicios
 from ciclo.serializers import (
     AvisoPrevioCreateSerializer,
@@ -19,6 +19,7 @@ from ciclo.serializers import (
     MatrizEstadosSerializer,
     ObligacionResumenSerializer,
     ObligacionDetalleSerializer,
+    PlazoAvisoPrevioSerializer,
     RevisionJuridicaSerializer,
     ResumenObligacionesSerializer,
     ScoreCarteraSerializer,
@@ -460,3 +461,24 @@ _CORTE_NO_ENCONTRADO = {"detail": "Corte no encontrado."}
 
 def _es_entero(valor):
     return isinstance(valor, int) and not isinstance(valor, bool) and valor > 0
+
+
+class ParametrosAvisoPrevioView(APIView):
+    """GET /parametros/aviso-previo/ — ambos roles.  PUT — solo Administrador."""
+
+    def get_permissions(self):
+        if self.request.method == "PUT":
+            return [EsAdministrador()]
+        return [EsAnalistaOAdministrador()]
+
+    def get(self, request):
+        return Response({"plazo_aviso_previo": cumplimiento.plazo_aviso()})
+
+    def put(self, request):
+        serializer = PlazoAvisoPrevioSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        valor = cumplimiento.guardar_plazo_aviso(
+            serializer.validated_data["plazo_aviso_previo"],
+            usuario=request.user,
+        )
+        return Response({"plazo_aviso_previo": valor})

@@ -265,3 +265,14 @@ class ObligacionDetalleSerializer(ObligacionResumenSerializer):
     pagos = serializers.ListField(child=serializers.DictField())
     posibles_transiciones = ReglaAplicadaSerializer(many=True)
     advertencias = serializers.ListField(child=serializers.DictField())
+
+
+class PlazoAvisoPrevioSerializer(serializers.Serializer):
+    plazo_aviso_previo = serializers.IntegerField(
+        min_value=1,
+        max_value=90,
+        error_messages={
+            "min_value": "El plazo mínimo es 1 día.",
+            "max_value": "El plazo máximo es 90 días.",
+        },
+    )
