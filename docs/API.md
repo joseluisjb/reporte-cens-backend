@@ -952,7 +952,7 @@ Línea de tiempo de una obligación: todos los cortes no anulados en los que apa
 
 ### Consulta de obligación (RF32, contrato 0.11, pantalla 16)
 
-`GET /api/obligaciones/?q=` busca por número, por titular y, si `q` trae solo dígitos, por los últimos dígitos de la identificación (se compara con el número real; la respuesta sigue enmascarada). La identificación completa no va en la URL. Para el drill-down del dashboard acepta `?estado=03` o el nombre canónico `?estado_tu=03`; el frontend puede conservar ese mismo filtro al abrir el detalle y volver a la tabla. Si se envían ambos parámetros con valores distintos, responde `400`.
+`GET /api/obligaciones/?q=` busca por número, por titular y, si `q` trae solo dígitos, por los últimos dígitos de la identificación (se compara con el número real; la respuesta sigue enmascarada). La identificación completa no va en la URL. Para el drill-down del dashboard utiliza el filtro contractual `?estado_tu=03`; el frontend conserva ese filtro al abrir el detalle y volver a la tabla.
 
 #### GET /api/obligaciones/{id}/reportes/
 

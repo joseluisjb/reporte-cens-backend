@@ -90,16 +90,7 @@ class ObligacionesViewSet(viewsets.ViewSet):
         if error:
             return error
 
-        estado = request.query_params.get("estado")
         estado_tu = request.query_params.get("estado_tu")
-        if estado is not None and estado_tu is not None and estado != estado_tu:
-            return Response(
-                {"estado": ["Usa un solo filtro de estado o envía el mismo valor en ambos."]},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-        campo_estado = "estado_tu" if estado_tu is not None else "estado"
-        if estado_tu is None:
-            estado_tu = estado
         eliminada = request.query_params.get("eliminada", "false").lower() == "true"
         raw_abierta = request.query_params.get("abierta")
         if raw_abierta is not None and raw_abierta.lower() not in ("true", "false"):
@@ -137,7 +128,7 @@ class ObligacionesViewSet(viewsets.ViewSet):
             )
         except ValueError:
             return Response(
-                {campo_estado: ["Estado no válido."]},
+                {"estado_tu": ["Estado no válido."]},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
