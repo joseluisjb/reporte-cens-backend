@@ -225,7 +225,7 @@ class ParametrosScoreView(APIView):
 
 
 class SimularScoreView(APIView):
-    permission_classes = [EsAnalistaOAdministrador]
+    permission_classes = [EsAdministrador]
 
     def post(self, request):
         serializer = ParametrosScoreActualizarSerializer(data=request.data)
@@ -245,7 +245,7 @@ class SimularScoreView(APIView):
 
 
 class HistorialScoreView(APIView):
-    permission_classes = [EsAnalistaOAdministrador]
+    permission_classes = [EsAdministrador]
 
     def get(self, request):
         return Response(ScoreHistorialSerializer(
