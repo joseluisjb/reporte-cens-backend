@@ -82,7 +82,8 @@ info:
     el ranking; el score devuelve `{ total, resultados }` por deudor y las ponderaciones se llaman
     `veces_mora`. Los resúmenes que antes traía la respuesta los calcula el frontend. Los respaldos
     (RF34) quedan implementados (backend PR #132): `respaldo` y `n_retenidas` del `Archivo` llegan en
-    `null` en los archivos generados antes de RF34, y la copia se descarga como `text/plain`.
+    `null` en los archivos generados antes de RF34, y la copia se descarga como `text/plain`. El
+    `score` de cada deudor es entero, con la mitad hacia arriba (OBS-E-15).
 
     ## Reglas generales
 
@@ -5789,7 +5790,7 @@ components:
       properties:
         nombre_deudor: { type: string }
         numero_identificacion: { type: string, description: Identificación enmascarada. }
-        score: { type: number, minimum: 0, maximum: 100 }
+        score: { type: integer, minimum: 0, maximum: 100, description: 'Entero, con la mitad hacia arriba (12,5 → 13; OBS-E-15). El nivel se calcula sobre este valor.' }
         nivel: { type: string, enum: [ALTO, MEDIO, BAJO] }
         variables: { $ref: '#/components/schemas/VariablesScore' }
     ScoreHistorial:

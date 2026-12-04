@@ -131,7 +131,7 @@ Formato: ID · caso · resultado esperado. La columna «Cambio» dice si el caso
 | ID | Caso | Resultado esperado | Cambio |
 |---|---|---|---|
 | CP-E-83 | E23: 18 meses exactos, nunca reportada en negativo | Sin alerta (la regla es **más de** 18 meses) | Nuevo |
-| CP-E-84 | E24: 18 meses y un día | `PRIMER_REPORTE_TARDIO`. **No cumple hoy: DF-06** | Nuevo |
+| CP-E-84 | E24: 18 meses y un día | `PRIMER_REPORTE_TARDIO`. Cumple desde la corrección de DF-06 | Nuevo |
 | CP-E-85 | E29: 8 años exactos y un día más | El primero no da `DATO_CADUCADO` (la regla es **más de** 8 años); el segundo sí | Nuevo |
 | CP-E-86 | E30: ya reportada en negativo, con 24 meses | Sin `PRIMER_REPORTE_TARDIO` | Nuevo |
 | CP-E-87 | Alerta sin concepto | Retenida con `REVISION_JURIDICA` y listada en `RETENCION_REVISION_JURIDICA`, sin bloquear el corte | Nuevo |
@@ -257,7 +257,7 @@ El informe `docs/pruebas/informe-qa-iteracion3-angel.md` (frontend) reúne las s
 
 | Código | RF y caso | Descripción | Severidad | Dueño |
 |---|---|---|---|---|
-| DF-06 | RF56, CP-E-84 | La alerta de 18 meses llega hasta casi un mes tarde. **Entrada:** corte 30/09/2026, obligación en mora nunca reportada en negativo, exigibilidad 29/03/2025 (18 meses y un día). **Esperado:** `PRIMER_REPORTE_TARDIO`. **Obtenido:** sin alerta; solo alerta desde el 28/02/2025. **Causa:** `meses_entre` (`ciclo/cumplimiento.py`) trunca a meses enteros de 30,44 días y luego compara `> 18`. `mesesEntre` del mock (`src/mocks/datos/iteracion3.js`) hace lo mismo. Conviene comparar fechas, no meses truncados | Alta: se puede reportar sin la revisión jurídica | Clara (o quien integre RF56) · Johan (mock) |
+| DF-06 | RF56, CP-E-84 | La alerta de 18 meses llega hasta casi un mes tarde. **Entrada:** corte 30/09/2026, obligación en mora nunca reportada en negativo, exigibilidad 29/03/2025 (18 meses y un día). **Esperado:** `PRIMER_REPORTE_TARDIO`. **Obtenido:** sin alerta; solo alerta desde el 28/02/2025. **Causa:** `meses_entre` (`ciclo/cumplimiento.py`) trunca a meses enteros de 30,44 días y luego compara `> 18`. `mesesEntre` del mock (`src/mocks/datos/iteracion3.js`) hace lo mismo. Conviene comparar fechas, no meses truncados. **Corregido:** el backend compara fechas de calendario (`_agregar_meses`, José Luis, `96d8266`) y el mock también (`sumarMeses`); los casos límite tienen pruebas en los dos repos | Alta: se puede reportar sin la revisión jurídica | Clara (o quien integre RF56) · Johan (mock) |
 
 ## 8. Observaciones
 
@@ -277,6 +277,6 @@ El informe `docs/pruebas/informe-qa-iteracion3-angel.md` (frontend) reúne las s
 | OBS-E-12 | `docs/CAMBIOS_GUIA_TU.md` (C-39, C-41, C-42) se cita en el contrato y en el código, pero no está en ningún repo | Johan | Cerrada: el extracto con las reglas legales (C-39 a C-44) quedó en `docs/CAMBIOS_GUIA_TU.md` del backend. La guía completa sigue siendo privada |
 | OBS-E-13 | El informe llama `DF-01` a un fallo del mock de RF54 en 7 pruebas. `DF-01` de la Iteración 2 es otro defecto (cierre por pago total, RF15). Las suites `contrato.test.js` y `reportePage.test.jsx` pasan el 03/12 con el frontend en `f61490a` y el CI está en verde | Angel | Abierta |
 | OBS-E-14 | `GET /obligaciones/{id}/reportes/` busca por corte (`NV_REPORTE_DETALLE`). Cuando el archivo retenga obligaciones, una retenida saldría como incluida | Johan · Clara | Cerrada: con copia de respaldo (RF34) se mira si el número está en los registros tipo 2 del archivo; los archivos anteriores a RF34 se siguen tomando por el corte |
-| OBS-E-15 | Redondeo del score: `round()` de Python lleva 12,5 a 12 y el mock a 13. El backend debe redondear hacia arriba. Además, un deudor sin mora obtiene 13 puntos, porque una tendencia estable vale la mitad: confirmar con CENS | Clara · Santiago · CENS | Abierta |
-| OBS-E-16 | El mock agrupa los deudores por nombre, y dos homónimos se sumarían. El backend debe agrupar por identificación | Johan · Clara | Abierta |
+| OBS-E-15 | Redondeo del score: `round()` de Python lleva 12,5 a 12 y el mock a 13. El backend debe redondear hacia arriba. Además, un deudor sin mora obtiene 13 puntos, porque una tendencia estable vale la mitad: confirmar con CENS | Clara · Santiago · CENS | Redondeo cerrado: el score es entero con la mitad hacia arriba en el backend y en el contrato 0.12 (CP-E-104 da 13). Sigue abierto con CENS si un deudor sin mora debe valer 13 |
+| OBS-E-16 | El mock agrupa los deudores por nombre, y dos homónimos se sumarían. El backend debe agrupar por identificación | Johan · Clara | Cerrada: el backend agrupa por identificación y el mock también (score y ranking del dashboard); prueba de CP-E-107 en el frontend |
 | OBS-E-17 | `ciclo/score.py` y `tests/test_score_riesgo.py` (PR #112) calculan el score de la 0.10. Se rehacen por deudor con CP-E-99 a CP-E-110; el PR #122 los usa, así que hay que acordar quién hace cada parte | Santiago · Clara | Abierta |

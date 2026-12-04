@@ -98,6 +98,12 @@ def test_aviso_oportuno_sigue_vigente_si_despues_hay_un_recordatorio():
     (date(2018, 3, 1), True, True, "DATO_CADUCADO"),  # más de 8 años
     (date(2018, 3, 1), False, False, None),  # no está en mora
     (None, False, True, None),
+    # DF-06 (CP-E-84): meses de calendario, no de 30,44 días. Corte 31/10/2026.
+    (date(2025, 4, 30), False, True, "PRIMER_REPORTE_TARDIO"),  # 18 meses y un día
+    (date(2025, 5, 1), False, True, None),  # 17 meses y 30 días
+    (date(2025, 4, 30), True, True, None),  # tardío, pero ya se reportó
+    (date(2018, 10, 31), True, True, "DATO_CADUCADO"),  # 8 años exactos
+    (date(2018, 11, 1), True, True, None),  # un día antes de los 8 años
 ])
 def test_alerta_juridica(exigibilidad, reportada, en_mora, esperado):
     assert cumplimiento.alerta_juridica(exigibilidad, reportada, en_mora, CORTE) == esperado
