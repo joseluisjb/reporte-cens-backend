@@ -16,12 +16,14 @@ from cartera.views import ArchivoViewSet, ExtraccionViewSet
 from ciclo.views import (
     AvisosPreviosViewSet,
     CicloViewSet,
+    DashboardView,
     MatrizEstadosView,
     ObligacionesViewSet,
     PanelView,
     RevisionJuridicaDetalleView,
     RevisionJuridicaView,
     ReportesComplementariosViewSet,
+    ScoreView,
 )
 from novedades.views import EliminacionesViewSet, NovedadesViewSet
 from novedades.rectificaciones_views import RectificacionesViewSet
@@ -88,4 +90,6 @@ urlpatterns = [
         name="revision-juridica-detalle",
     ),
     path("panel/resumen/", PanelView.as_view(), name="panel-resumen"),
+    path("score/", ScoreView.as_view(), name="score"),
+    path("dashboard/", DashboardView.as_view(), name="dashboard"),
 ] + router.urls

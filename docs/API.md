@@ -71,6 +71,29 @@ Verifica disponibilidad del servidor. No requiere autenticación.
 {"estado": "ok"}
 ```
 
+### Panel (RF38, RF39)
+
+#### GET /api/panel/resumen/
+
+Conserva las tarjetas del panel y agrega `avisos_pendientes`, `proximo_corte`,
+`deudores_alto_riesgo` y `revision_juridica_pendiente`. Los avisos pendientes se cuentan con la
+misma situación de `ciclo/cumplimiento.py` usada por la consulta y el archivo; un aviso enviado
+fuera de plazo no se considera cumplido. `deudores_alto_riesgo` se calcula con el score vigente
+sobre el último corte enviado; si faltan parámetros válidos, el endpoint responde `503`.
+**Rol requerido**: `ANALISTA_CARTERA`.
+
+#### GET /api/dashboard/
+
+Calcula con SQL directo sobre Oracle los indicadores, cortes disponibles, distribución por estado y
+edad de mora, evolución por corte y ranking de hasta ocho deudores. Acepta `desde` y `hasta`
+(`AAAA-MM-DD`), `rango_mora` (`todas`, `al_dia`, `1-29`, `30-89`, `90-179`, `180-359`, `360+`) y
+`orden` (`monto` o `dias`). Por defecto usa los últimos seis meses, todas las edades y orden por
+monto. Los valores monetarios se entregan como enteros y las identificaciones del ranking van
+enmascaradas.
+
+**Rol requerido**: `ANALISTA_CARTERA` · **Errores**: `400` con errores por campo si alguna fecha,
+rango u orden no es válido, o si `desde` es posterior a `hasta`.
+
 ---
 
 ### Autenticación (RF25, RF26, RF29)
@@ -997,11 +1020,36 @@ retención por aviso previo se evalúa de forma independiente.
 **Rol requerido**: `ANALISTA_CARTERA` · **Errores**: `400` por campos inválidos; `404` si la
 obligación no tiene una alerta jurídica en el corte actual.
 
+### Score de riesgo por deudor (RF40, RF41, RF42; contrato 0.11)
+
+#### GET /api/score/?nivel=ALTO
+
+Calcula el score de cada deudor a partir de los últimos 12 meses de cortes enviados. Solo lee
+`NV_REPORTE_DETALLE`, `NV_OBLIGACION`, `NV_CORTE` y `NV_PARAMETRO_SCORE`; no persiste resultados.
+Devuelve `fecha_corte`, el filtro `nivel` (o `null`), `umbral`, `total` y `resultados` ordenados de
+mayor a menor score. Cada resultado contiene `nombre_deudor`, `numero_identificacion` enmascarada,
+`score` de 0 a 100, `nivel` (`ALTO`, `MEDIO` o `BAJO`) y las cuatro `variables`.
+
+- `veces_en_mora`: meses con mora, limitado a 12 y dividido entre 12.
+- `monto_promedio_adeudado`: saldo mensual promedio en pesos entre los cortes enviados disponibles;
+  el componente se limita a $3.000.000.
+- `tendencia_cuotas`: diferencia de cuotas en mora entre el último corte y el corte de hace dos
+  meses, limitada a −3…+3; su componente se escala a 0…1. Si no existen ambos cortes, la tendencia
+  es neutral (0).
+- `pagos_parciales`: meses con pago registrado y mora restante, limitado a 6 para el componente.
+
+Los pesos se leen de `NV_PARAMETRO_SCORE` (semilla 35/25/25/15); `ALTO` comienza en el umbral
+configurado y `MEDIO` en umbral menos 25. `nivel` acepta `ALTO`, `MEDIO` o `BAJO`; cualquier otro
+valor responde `400` por campo. Si faltan parámetros o no son válidos, responde `503`. No se
+requieren tablas de persistencia del score.
+
+**Rol requerido**: `ANALISTA_CARTERA`.
+
 ---
 
 ### Reportes complementarios (RF33, contrato 0.11, pantalla 17)
 
-Reportes de consulta en Excel (`XLSX`) o `PDF`. Cada uno se guarda con su contenido en `NV_REPORTE_COMPLEMENTARIO` (`config/sql/29_nv_reporte_complementario.sql`) y queda en la auditoría como «Reporte complementario generado» (`exportacion`). Tipos: `RESUMEN_CARTERA`, `INCONSISTENCIAS` (validaciones del corte, respuestas de TransUnion y retenidas), `OBLIGACIONES_EN_MORA`, `DEUDORES_ALTO_RIESGO` (sin filas hasta que exista el score por deudor de RF40), `AVISOS_PREVIOS`, `REVISION_JURIDICA` e `HISTORICO_OBLIGACION`. Identificaciones y contactos enmascarados. **Rol requerido** en todas: `ANALISTA_CARTERA`.
+Reportes de consulta en Excel (`XLSX`) o `PDF`. Cada uno se guarda con su contenido en `NV_REPORTE_COMPLEMENTARIO` (`config/sql/29_nv_reporte_complementario.sql`) y queda en la auditoría como «Reporte complementario generado» (`exportacion`). Tipos: `RESUMEN_CARTERA`, `INCONSISTENCIAS` (validaciones del corte, respuestas de TransUnion y retenidas), `OBLIGACIONES_EN_MORA`, `DEUDORES_ALTO_RIESGO` (deudores nivel `ALTO` con las cuatro variables del score RF40), `AVISOS_PREVIOS`, `REVISION_JURIDICA` e `HISTORICO_OBLIGACION`. Identificaciones y contactos enmascarados. **Rol requerido** en todas: `ANALISTA_CARTERA`.
 
 #### GET /api/reportes-complementarios/tipos/?corte_id=
 

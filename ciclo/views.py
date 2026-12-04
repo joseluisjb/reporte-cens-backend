@@ -7,7 +7,7 @@ from rest_framework.views import APIView
 from config.formatos import fecha_str
 from config.paginacion import parsear_paginacion
 from usuarios.permisos import EsAnalista
-from ciclo import cumplimiento, reportes_complementarios, servicios
+from ciclo import cumplimiento, reportes_complementarios, score_servicios, servicios
 from ciclo.serializers import (
     AvisoPrevioCreateSerializer,
     AvisosPreviosMasivosSerializer,
@@ -15,11 +15,13 @@ from ciclo.serializers import (
     CicloCreateSerializer,
     CicloResumenSerializer,
     CicloDetalleSerializer,
+    DashboardFiltrosSerializer,
     MatrizEstadosSerializer,
     ObligacionResumenSerializer,
     ObligacionDetalleSerializer,
     RevisionJuridicaSerializer,
     ResumenObligacionesSerializer,
+    ScoreCarteraSerializer,
 )
 
 
@@ -334,7 +336,50 @@ class PanelView(APIView):
     permission_classes = [EsAnalista]
 
     def get(self, request):
-        return Response(servicios.obtener_panel_resumen())
+        try:
+            resumen = servicios.obtener_panel_resumen()
+        except (
+            score_servicios.ParametrosScoreNoEncontrados,
+            score_servicios.ParametrosScoreInvalidos,
+        ):
+            return Response(
+                {"detail": "No hay parámetros válidos para calcular el score de riesgo."},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+        return Response(resumen)
+
+
+class ScoreView(APIView):
+    permission_classes = [EsAnalista]
+
+    def get(self, request):
+        nivel = request.query_params.get("nivel")
+        if nivel is not None and nivel not in score_servicios.score.NIVELES:
+            return Response(
+                {"nivel": ["Debe ser ALTO, MEDIO o BAJO."]},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        try:
+            resultado = score_servicios.obtener_score_cartera(nivel=nivel)
+        except (
+            score_servicios.ParametrosScoreNoEncontrados,
+            score_servicios.ParametrosScoreInvalidos,
+        ):
+            return Response(
+                {"detail": "No hay parámetros válidos para calcular el score de riesgo."},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+        return Response(ScoreCarteraSerializer(resultado).data)
+
+
+class DashboardView(APIView):
+    permission_classes = [EsAnalista]
+
+    def get(self, request):
+        serializer = DashboardFiltrosSerializer(data=request.query_params)
+        serializer.is_valid(raise_exception=True)
+        filtros = serializer.validated_data
+        return Response(servicios.obtener_dashboard(**filtros))
 
 
 class ReportesComplementariosViewSet(viewsets.ViewSet):
@@ -356,6 +401,14 @@ class ReportesComplementariosViewSet(viewsets.ViewSet):
             ))
         except reportes_complementarios.CorteNoEncontrado:
             return Response(_CORTE_NO_ENCONTRADO, status=status.HTTP_404_NOT_FOUND)
+        except (
+            score_servicios.ParametrosScoreNoEncontrados,
+            score_servicios.ParametrosScoreInvalidos,
+        ):
+            return Response(
+                {"detail": "No hay parámetros válidos para calcular el score de riesgo."},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
 
     def list(self, request):
         return Response(reportes_complementarios.listar_reportes())
@@ -387,6 +440,14 @@ class ReportesComplementariosViewSet(viewsets.ViewSet):
         except (reportes_complementarios.ObligacionNoEncontrada,
                 servicios.ObligacionNoEncontrada):
             return Response(_NO_ENCONTRADA, status=status.HTTP_404_NOT_FOUND)
+        except (
+            score_servicios.ParametrosScoreNoEncontrados,
+            score_servicios.ParametrosScoreInvalidos,
+        ):
+            return Response(
+                {"detail": "No hay parámetros válidos para calcular el score de riesgo."},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
         return Response(reporte, status=status.HTTP_201_CREATED)
 
     @action(detail=True, methods=["get"])

@@ -1,41 +1,27 @@
-"""Score de riesgo por obligación (RF40) y su semáforo (RF42). Funciones puras, sin base de datos.
+"""Cálculo puro del score de riesgo por deudor (RF40, contrato 0.11)."""
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
-El servicio que lee las obligaciones del corte y guarda el resultado (NV_SCORE_RIESGO) y los pesos
-parametrizados por el Administrador (RF41, NV_PARAM_SCORE) usan estas funciones: la fórmula vive solo
-aquí. Casos de verificación: CP-E-41 a CP-E-54 de docs/pruebas/plan-pruebas-iteracion3.md.
+PESOS_POR_DEFECTO = {
+    "veces_mora": Decimal("35"),
+    "monto_promedio": Decimal("25"),
+    "tendencia": Decimal("25"),
+    "pagos_parciales": Decimal("15"),
+}
+MONTO_REFERENCIA = Decimal("3000000")
+TOPE_MESES_MORA = 12
+TOPE_PAGOS_PARCIALES = 6
+UMBRAL_POR_DEFECTO = 60
+NIVELES = ("ALTO", "MEDIO", "BAJO")
 
-Fórmula de la distribución de la Iteración 3, con pesos en porcentaje que suman 100:
-    edad      = código de edad de mora (Tabla 9, 00 a 14) / 14 × 100
-    historial = min(veces en mora / 5, 1) × 100
-    saldo     = saldo / valor inicial × 100, limitado a [0, 100]
-    score     = (peso_edad × edad + peso_historial × historial + peso_saldo × saldo) / 100
-redondeado a dos decimales (NUMBER(5,2)). Mayor score = mayor riesgo de incobro.
-
-Por confirmar (plan de pruebas, CP-E-46, CP-E-47 y CP-E-54): el límite del saldo relativo a 1, el valor
-inicial en cero y que el semáforo se evalúe sobre el score redondeado a entero.
-"""
-from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
-
-EDAD_MAXIMA = 14  # código 14 de la Tabla 9: 730 días o más
-VECES_TOPE = 5  # desde 5 veces en mora el historial suma el máximo
-
-PESOS_POR_DEFECTO = {"edad_mora": Decimal("40"), "historial": Decimal("30"), "saldo": Decimal("30")}
-
-# Semáforo sobre el score redondeado a entero: verde 0–33, amarillo 34–66, rojo 67–100.
-LIMITE_VERDE = 33
-LIMITE_AMARILLO = 66
-VERDE, AMARILLO, ROJO = "VERDE", "AMARILLO", "ROJO"
-TEXTO_SEMAFORO = {VERDE: "Riesgo bajo", AMARILLO: "Riesgo medio", ROJO: "Riesgo alto"}
-
-MSG_PESO = "Ingresa un porcentaje entre 0 y 100."
-MSG_SUMA = "Los tres pesos deben sumar 100."
+MSG_PESO = "Ingresa un porcentaje entero entre 0 y 100."
+MSG_SUMA = "Los cuatro pesos deben sumar 100."
 
 _CIEN = Decimal("100")
 _DOS_DECIMALES = Decimal("0.01")
 
 
 class DatoInvalido(ValueError):
-    """Un dato de la obligación fuera de rango: no se calcula un score engañoso."""
+    """Un dato del score fuera de rango o no numérico."""
 
 
 def _decimal(valor):
@@ -46,12 +32,18 @@ def _decimal(valor):
 
 
 def validar_pesos(pesos):
-    """{campo: [mensaje]} si los pesos no sirven; {} si están bien (RF41)."""
+    """Devuelve errores por campo, o un objeto vacío si la suma es 100."""
     errores = {}
     valores = {}
     for campo in PESOS_POR_DEFECTO:
         valor = _decimal(pesos.get(campo)) if pesos else None
-        if valor is None or not valor.is_finite() or valor < 0 or valor > _CIEN:
+        if (
+            valor is None
+            or not valor.is_finite()
+            or valor != valor.to_integral_value()
+            or valor < 0
+            or valor > _CIEN
+        ):
             errores[campo] = [MSG_PESO]
         else:
             valores[campo] = valor
@@ -60,49 +52,57 @@ def validar_pesos(pesos):
     return errores
 
 
-def componentes(edad_mora, veces_en_mora, saldo, valor_inicial):
-    """Las tres variables del score, cada una de 0 a 100, sin ponderar."""
-    try:
-        edad = int(edad_mora)  # acepta '07' o 7
-        veces = int(veces_en_mora)
-    except (TypeError, ValueError) as exc:
-        raise DatoInvalido("La edad de mora y las veces en mora deben ser números enteros.") from exc
-    if not 0 <= edad <= EDAD_MAXIMA:
-        raise DatoInvalido(f"La edad de mora {edad_mora} no es un código válido (00 a 14).")
-    if veces < 0:
-        raise DatoInvalido("Las veces en mora no pueden ser negativas.")
-    saldo = _decimal(saldo)
-    valor_inicial = _decimal(valor_inicial)
-    if saldo is None or saldo < 0:
-        raise DatoInvalido("El saldo no puede ser negativo.")
+def _entero(valor, campo):
+    numero = _decimal(valor)
+    if numero is None or not numero.is_finite() or numero != numero.to_integral_value():
+        raise DatoInvalido(f"{campo} debe ser un número entero.")
+    return int(numero)
 
-    if valor_inicial is None or valor_inicial <= 0:
-        relativo = Decimal(0)  # sin valor inicial no hay proporción (por confirmar, CP-E-47)
-    else:
-        relativo = min(saldo / valor_inicial, Decimal(1))  # saldo mayor al inicial cuenta como 1 (CP-E-46)
+
+def componentes(veces_en_mora, monto_promedio, tendencia, pagos_parciales):
+    """Normaliza las cuatro variables a una proporción entre 0 y 1."""
+    veces = _entero(veces_en_mora, "Las veces en mora")
+    tendencia = _entero(tendencia, "La tendencia")
+    pagos = _entero(pagos_parciales, "Los pagos parciales")
+    monto = _decimal(monto_promedio)
+    if veces < 0 or pagos < 0:
+        raise DatoInvalido("Las veces en mora y los pagos parciales no pueden ser negativos.")
+    if monto is None or not monto.is_finite() or monto < 0:
+        raise DatoInvalido("El monto promedio debe ser un número no negativo.")
+
+    tendencia_limitada = max(Decimal("-3"), min(Decimal(tendencia), Decimal("3")))
     return {
-        "edad_mora": Decimal(edad) / EDAD_MAXIMA * _CIEN,
-        "historial": min(Decimal(veces) / VECES_TOPE, Decimal(1)) * _CIEN,
-        "saldo": relativo * _CIEN,
+        "veces_mora": min(Decimal(veces) / TOPE_MESES_MORA, Decimal("1")),
+        "monto_promedio": min(monto / MONTO_REFERENCIA, Decimal("1")),
+        "tendencia": (tendencia_limitada + Decimal("3")) / Decimal("6"),
+        "pagos_parciales": min(Decimal(pagos) / TOPE_PAGOS_PARCIALES, Decimal("1")),
     }
 
 
-def calcular_score(edad_mora, veces_en_mora, saldo, valor_inicial, pesos=None):
-    """Score de 0,00 a 100,00 con los pesos dados (por defecto 40/30/30)."""
+def calcular_score(veces_en_mora, monto_promedio, tendencia, pagos_parciales, pesos=None):
+    """Devuelve un score de 0,00 a 100,00 según los pesos configurados."""
     pesos = PESOS_POR_DEFECTO if pesos is None else pesos
     errores = validar_pesos(pesos)
     if errores:
         raise DatoInvalido(f"Pesos del score inválidos: {errores}")
-    partes = componentes(edad_mora, veces_en_mora, saldo, valor_inicial)
-    total = sum(_decimal(pesos[campo]) * partes[campo] for campo in PESOS_POR_DEFECTO) / _CIEN
+    partes = componentes(veces_en_mora, monto_promedio, tendencia, pagos_parciales)
+    total = sum(_decimal(pesos[campo]) * partes[campo] for campo in PESOS_POR_DEFECTO)
     return total.quantize(_DOS_DECIMALES, rounding=ROUND_HALF_UP)
 
 
-def semaforo(score):
-    """VERDE, AMARILLO o ROJO según el score redondeado a entero (RF42)."""
-    entero = int(_decimal(score).quantize(Decimal(1), rounding=ROUND_HALF_UP))
-    if entero <= LIMITE_VERDE:
-        return VERDE
-    if entero <= LIMITE_AMARILLO:
-        return AMARILLO
-    return ROJO
+def nivel_score(valor, umbral=UMBRAL_POR_DEFECTO):
+    """Clasifica el score: ALTO desde el umbral; MEDIO desde umbral menos 25."""
+    score = _decimal(valor)
+    try:
+        limite = Decimal(_entero(umbral, "El umbral"))
+    except DatoInvalido:
+        raise
+    if score is None or not score.is_finite() or not 0 <= score <= _CIEN:
+        raise DatoInvalido("El score debe estar entre 0 y 100.")
+    if not 1 <= limite <= 100:
+        raise DatoInvalido("El umbral debe estar entre 1 y 100.")
+    if score >= limite:
+        return "ALTO"
+    if score >= limite - Decimal("25"):
+        return "MEDIO"
+    return "BAJO"
