@@ -50,7 +50,7 @@ def test_score_cartera_consulta_solo_cortes_enviados_y_ordena_por_score(filas_me
             "pagos_parciales": 2,
         },
     }
-    assert str(resultado["resultados"][0]["score"]) == "35.83"
+    assert resultado["resultados"][0]["score"] == 36  # 35,83 → entero (OBS-E-15)
     assert resultado["resultados"][1]["nombre_deudor"] == "Deudor B"
     assert resultado["resultados"][1]["nivel"] == "MEDIO"
 

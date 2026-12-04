@@ -17,7 +17,7 @@ MSG_PESO = "Ingresa un porcentaje entero entre 0 y 100."
 MSG_SUMA = "Los cuatro pesos deben sumar 100."
 
 _CIEN = Decimal("100")
-_DOS_DECIMALES = Decimal("0.01")
+_ENTERO = Decimal("1")
 
 
 class DatoInvalido(ValueError):
@@ -80,14 +80,18 @@ def componentes(veces_en_mora, monto_promedio, tendencia, pagos_parciales):
 
 
 def calcular_score(veces_en_mora, monto_promedio, tendencia, pagos_parciales, pesos=None):
-    """Devuelve un score de 0,00 a 100,00 según los pesos configurados."""
+    """Devuelve un score entero de 0 a 100 según los pesos configurados.
+
+    Se redondea a entero con la mitad hacia arriba (12,5 → 13), como el mockup y el plan de pruebas
+    (CP-E-104, OBS-E-15). El nivel se calcula sobre el score ya redondeado.
+    """
     pesos = PESOS_POR_DEFECTO if pesos is None else pesos
     errores = validar_pesos(pesos)
     if errores:
         raise DatoInvalido(f"Pesos del score inválidos: {errores}")
     partes = componentes(veces_en_mora, monto_promedio, tendencia, pagos_parciales)
     total = sum(_decimal(pesos[campo]) * partes[campo] for campo in PESOS_POR_DEFECTO)
-    return total.quantize(_DOS_DECIMALES, rounding=ROUND_HALF_UP)
+    return int(total.quantize(_ENTERO, rounding=ROUND_HALF_UP))
 
 
 def nivel_score(valor, umbral=UMBRAL_POR_DEFECTO):

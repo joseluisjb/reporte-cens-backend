@@ -213,7 +213,7 @@ class VariablesScoreSerializer(serializers.Serializer):
 class DeudorScoreSerializer(serializers.Serializer):
     nombre_deudor = serializers.CharField()
     numero_identificacion = serializers.CharField()
-    score = serializers.DecimalField(max_digits=5, decimal_places=2, coerce_to_string=False)
+    score = serializers.IntegerField(min_value=0, max_value=100)
     nivel = serializers.ChoiceField(choices=("ALTO", "MEDIO", "BAJO"))
     variables = VariablesScoreSerializer()
 

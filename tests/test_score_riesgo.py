@@ -13,7 +13,7 @@ from ciclo.score import (
 
 
 def test_score_aplica_las_cuatro_variables_y_pesos_por_defecto():
-    assert calcular_score(6, 1500000, 0, 3) == Decimal("50.00")
+    assert calcular_score(6, 1500000, 0, 3) == 50
 
 
 def test_score_aplica_pesos_configurados():
@@ -23,7 +23,7 @@ def test_score_aplica_pesos_configurados():
         "tendencia": 0,
         "pagos_parciales": 0,
     }
-    assert calcular_score(6, 0, -3, 0, pesos) == Decimal("50.00")
+    assert calcular_score(6, 0, -3, 0, pesos) == 50
 
 
 def test_variables_se_topan_y_tendencia_se_limita_a_menos_tres_y_tres():
@@ -82,3 +82,9 @@ def test_pesos_deben_ser_enteros_y_sumar_cien():
 def test_variables_invalidas_no_generan_score(veces, monto, tendencia, parciales):
     with pytest.raises(DatoInvalido):
         calcular_score(veces, monto, tendencia, parciales)
+
+
+def test_score_entero_con_la_mitad_hacia_arriba():
+    """OBS-E-15 (CP-E-104): sin mora ni pagos parciales y tendencia estable, 25 × 0,5 = 12,5 → 13."""
+    assert calcular_score(0, 0, 0, 0) == 13
+    assert isinstance(calcular_score(0, 0, 0, 0), int)
