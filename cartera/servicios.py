@@ -5,6 +5,7 @@ from django.db import connection, transaction, IntegrityError
 
 from config.bitacora import registrar_bitacora, tolerar_fallo_bitacora
 from config.formatos import (
+    AHORA_BOGOTA_SQL,
     ahora_para_bd, enmascarar_correo, enmascarar_identificacion, fecha_str, hoy_bogota, timestamp_str,
 )
 from usuarios.models import Usuario
@@ -1569,10 +1570,8 @@ def generar_archivo(corte_id, usuario=None):
                 "INSERT INTO NEXOVOLT.NV_RESPALDO_ARCHIVO "
                 "(RESPALDO_ID, ARCHIVO_ID, CORTE_ID, CONTENIDO, HASH_SHA256, TAMANO_BYTES, "
                 "OBLIGACIONES_FUENTE, PAGOS_FUENTE, FECHA_RESPALDO, USUARIO_ID) "
-                # SYSTIMESTAMP y no un datetime de Python: FECHA_RESPALDO es TIMESTAMP WITH TIME
-                # ZONE, y con un datetime sin zona Oracle la guarda con la zona de la sesión
-                # ("UTC"), que oracledb en modo thin no puede leer (DPY-3022).
-                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, SYSTIMESTAMP, %s)",
+                # FECHA_RESPALDO es TIMESTAMP WITH TIME ZONE: ver AHORA_BOGOTA_SQL.
+                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, " + AHORA_BOGOTA_SQL + ", %s)",
                 [respaldo_id, archivo_id, corte_id, _Blob(contenido), hash_sha256,
                  len(contenido), obligaciones_fuente, pagos_fuente,
                  getattr(usuario, "pk", None)],
@@ -1632,8 +1631,9 @@ def verificar_respaldo(respaldo_id):
     integro = "S" if hash_actual == hash_original else "N"
     with connection.cursor() as cursor:
         cursor.execute(
-            # SYSTIMESTAMP por la misma razón que FECHA_RESPALDO (DPY-3022).
-            "UPDATE NEXOVOLT.NV_RESPALDO_ARCHIVO SET VERIFICADO_EN = SYSTIMESTAMP, INTEGRO = %s "
+            # VERIFICADO_EN es TIMESTAMP WITH TIME ZONE: ver AHORA_BOGOTA_SQL.
+            "UPDATE NEXOVOLT.NV_RESPALDO_ARCHIVO SET VERIFICADO_EN = " + AHORA_BOGOTA_SQL + ", "
+            "INTEGRO = %s "
             "WHERE RESPALDO_ID = %s",
             [integro, respaldo_id],
         )
