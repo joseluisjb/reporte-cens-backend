@@ -201,7 +201,7 @@ def test_reestructuraciones_protege_contra_ciclos():
 def test_generar_archivo_completa_45_y_46_desde_nv_refinanciacion():
     conexion, cursor = MagicMock(), MagicMock()
     conexion.cursor.return_value.__enter__.return_value = cursor
-    cursor.fetchone.side_effect = [("VALIDADO", FECHA_CORTE), (5,)]
+    cursor.fetchone.side_effect = [("VALIDADO", FECHA_CORTE), (0,), (5,), (100,)]
     cursor.fetchall.return_value = [(1, 2, "07")]
     parametros = {"CODIGO_PAQUETE": "11", "TIPO_REPORTE": "01",
                   "CATEGORIA_SERVICIO": "04", "DIVISOR_VALORES": "1000"}
@@ -277,7 +277,7 @@ def _entidad(tipo, codigo):
 def _generar(estado="VALIDADO", entidad=None, obligaciones=None, retenidas=None):
     conexion, cursor = MagicMock(), MagicMock()
     conexion.cursor.return_value.__enter__.return_value = cursor
-    cursor.fetchone.side_effect = [(estado, FECHA_CORTE), (5,)]
+    cursor.fetchone.side_effect = [(estado, FECHA_CORTE), (0,), (5,), (100,)]
     cursor.fetchall.return_value = []  # NV_REFINANCIACION (RF18): sin vínculos
     parametros = {"CODIGO_PAQUETE": "11", "TIPO_REPORTE": "01",
                   "CATEGORIA_SERVICIO": "04", "DIVISOR_VALORES": "1000"}
