@@ -1,6 +1,7 @@
 from rest_framework import serializers
 
 from config.formatos import fecha_str, timestamp_str
+from ciclo import score
 
 
 # ── Conceptos ────────────────────────────────────────────────────────────────
@@ -158,3 +159,45 @@ class HomologacionActualizarSerializer(serializers.Serializer):
 class HomologacionSerializer(serializers.Serializer):
     def to_representation(self, instance):
         return {**instance, "fecha_actualizacion": timestamp_str(instance["fecha_actualizacion"])}
+
+
+# ── Parámetros del score de riesgo (RF41) ─────────────────────────────────────
+
+class PesosScoreSerializer(serializers.Serializer):
+    veces_mora = serializers.IntegerField(min_value=0, max_value=100)
+    monto_promedio = serializers.IntegerField(min_value=0, max_value=100)
+    tendencia = serializers.IntegerField(min_value=0, max_value=100)
+    pagos_parciales = serializers.IntegerField(min_value=0, max_value=100)
+
+    def validate(self, attrs):
+        errores = score.validar_pesos(attrs)
+        if errores:
+            raise serializers.ValidationError(errores.get("non_field_errors", errores))
+        return attrs
+
+
+class ParametrosScoreActualizarSerializer(serializers.Serializer):
+    pesos = PesosScoreSerializer()
+    umbral = serializers.IntegerField(min_value=1, max_value=100)
+
+
+class ParametrosScoreSerializer(serializers.Serializer):
+    pesos = PesosScoreSerializer()
+    umbral = serializers.IntegerField(min_value=1, max_value=100)
+    por_confirmar = serializers.BooleanField()
+    actualizado_por = serializers.CharField(allow_null=True)
+    fecha_actualizacion = serializers.CharField(allow_null=True)
+
+
+class ScoreHistorialSerializer(serializers.Serializer):
+    id = serializers.IntegerField()
+    fecha = serializers.CharField()
+    usuario = serializers.CharField(allow_null=True)
+    pesos = PesosScoreSerializer()
+    umbral = serializers.IntegerField()
+    detalle = serializers.CharField()
+
+
+class SimulacionScoreSerializer(serializers.Serializer):
+    alto_riesgo = serializers.IntegerField(min_value=0)
+    alto_riesgo_actual = serializers.IntegerField(min_value=0)

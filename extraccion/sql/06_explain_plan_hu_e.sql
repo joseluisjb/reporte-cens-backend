@@ -1,0 +1,141 @@
+/* =============================================================================
+   NexoVolt - Script: 06_explain_plan_hu_e.sql (Iteracion 3, HU-E, tarea 159)
+   Responsable: Santiago Cepeda (Lider de QA)
+   Aplica en: Entorno de DESARROLLO. Solo lectura (escribe en PLAN_TABLE).
+
+   Plan de ejecucion de las consultas de GET /api/dashboard/ y GET /api/score/,
+   copiadas de ciclo/servicios.py (obtener_dashboard) y ciclo/score_servicios.py
+   (_SQL_CORTES_SCORE) en dev 4ba2f93, con los marcadores %s reemplazados por
+   los valores de la prueba: corte 901 (30/09/2026), desde 01/10/2025 y hasta
+   30/09/2026, sin filtro de rango de mora (condicion 1 = 1).
+
+   Correr una vez sin y otra con 05_datos_rendimiento_hu_e.sql cargado, y
+   pegar las salidas en docs/pruebas/informe-rendimiento-iteracion3.md.
+   Si el codigo de esas consultas cambia, actualizar este archivo.
+   ============================================================================= */
+
+-- ── Dashboard 1: cortes enviados del periodo ─────────────────────────────────
+EXPLAIN PLAN SET STATEMENT_ID = 'DASH_CORTES' FOR
+SELECT c.CORTE_ID, c.FECHA_CORTE FROM NEXOVOLT.NV_CORTE c
+WHERE c.ESTADO IN ('ENVIADO', 'ENVIADO_CON_INCONSISTENCIAS')
+  AND c.FECHA_CORTE BETWEEN DATE '2025-10-01' AND DATE '2026-09-30'
+ORDER BY c.FECHA_CORTE, c.CORTE_ID;
+SELECT PLAN_TABLE_OUTPUT FROM TABLE(DBMS_XPLAN.DISPLAY(NULL, 'DASH_CORTES', 'TYPICAL'));
+
+-- ── Dashboard 2: indicadores del ultimo corte ────────────────────────────────
+EXPLAIN PLAN SET STATEMENT_ID = 'DASH_INDICADORES' FOR
+SELECT COUNT(*), SUM(NVL(rd.VALOR_SALDO, 0)), SUM(NVL(rd.VALOR_MORA, 0))
+FROM NEXOVOLT.NV_REPORTE_DETALLE rd
+WHERE rd.CORTE_ID = 901 AND 1 = 1;
+SELECT PLAN_TABLE_OUTPUT FROM TABLE(DBMS_XPLAN.DISPLAY(NULL, 'DASH_INDICADORES', 'TYPICAL'));
+
+-- ── Dashboard 3: por estado ──────────────────────────────────────────────────
+EXPLAIN PLAN SET STATEMENT_ID = 'DASH_ESTADO' FOR
+SELECT rd.ESTADO_TU, COUNT(*), SUM(NVL(rd.VALOR_SALDO, 0))
+FROM NEXOVOLT.NV_REPORTE_DETALLE rd
+WHERE rd.CORTE_ID = 901 AND 1 = 1
+GROUP BY rd.ESTADO_TU ORDER BY rd.ESTADO_TU;
+SELECT PLAN_TABLE_OUTPUT FROM TABLE(DBMS_XPLAN.DISPLAY(NULL, 'DASH_ESTADO', 'TYPICAL'));
+
+-- ── Dashboard 4: por tramo de edad de mora ───────────────────────────────────
+EXPLAIN PLAN SET STATEMENT_ID = 'DASH_EDAD' FOR
+SELECT CASE WHEN NVL(rd.VALOR_MORA, 0) <= 0 THEN 'AL_DIA'
+            WHEN NVL(rd.EDAD_MORA, '00') IN ('04', '05') THEN '04-05'
+            WHEN NVL(rd.EDAD_MORA, '00') BETWEEN '06' AND '11' THEN '06-11'
+            WHEN NVL(rd.EDAD_MORA, '00') IN ('12', '13') THEN '12-13'
+            ELSE NVL(rd.EDAD_MORA, '00') END,
+       COUNT(*), SUM(NVL(rd.VALOR_MORA, 0))
+FROM NEXOVOLT.NV_REPORTE_DETALLE rd
+WHERE rd.CORTE_ID = 901 AND 1 = 1
+GROUP BY CASE WHEN NVL(rd.VALOR_MORA, 0) <= 0 THEN 'AL_DIA'
+              WHEN NVL(rd.EDAD_MORA, '00') IN ('04', '05') THEN '04-05'
+              WHEN NVL(rd.EDAD_MORA, '00') BETWEEN '06' AND '11' THEN '06-11'
+              WHEN NVL(rd.EDAD_MORA, '00') IN ('12', '13') THEN '12-13'
+              ELSE NVL(rd.EDAD_MORA, '00') END
+ORDER BY 1;
+SELECT PLAN_TABLE_OUTPUT FROM TABLE(DBMS_XPLAN.DISPLAY(NULL, 'DASH_EDAD', 'TYPICAL'));
+
+-- ── Dashboard 5: ranking de deudores (orden por monto) ───────────────────────
+EXPLAIN PLAN SET STATEMENT_ID = 'DASH_RANKING' FOR
+SELECT rd.NOMBRE_TITULAR, rd.NUMERO_IDENTIFICACION, COUNT(*),
+       SUM(NVL(rd.VALOR_SALDO, 0)), SUM(NVL(rd.VALOR_MORA, 0)), MAX(NVL(rd.DIAS_MORA, 0))
+FROM NEXOVOLT.NV_REPORTE_DETALLE rd
+WHERE rd.CORTE_ID = 901 AND 1 = 1
+GROUP BY rd.NOMBRE_TITULAR, rd.NUMERO_IDENTIFICACION
+ORDER BY SUM(NVL(rd.VALOR_MORA, 0)) DESC, rd.NOMBRE_TITULAR, rd.NUMERO_IDENTIFICACION
+FETCH FIRST 8 ROWS ONLY;
+SELECT PLAN_TABLE_OUTPUT FROM TABLE(DBMS_XPLAN.DISPLAY(NULL, 'DASH_RANKING', 'TYPICAL'));
+
+-- ── Dashboard 6: evolucion mensual ───────────────────────────────────────────
+EXPLAIN PLAN SET STATEMENT_ID = 'DASH_EVOLUCION' FOR
+SELECT TO_CHAR(c.FECHA_CORTE, 'YYYY-MM-DD'),
+       SUM(CASE WHEN NVL(rd.VALOR_MORA, 0) > 0 THEN NVL(rd.VALOR_MORA, 0) ELSE 0 END),
+       SUM(NVL(rd.VALOR_SALDO, 0)), COUNT(rd.OBLIGACION_ID)
+FROM NEXOVOLT.NV_CORTE c
+LEFT JOIN NEXOVOLT.NV_REPORTE_DETALLE rd ON rd.CORTE_ID = c.CORTE_ID AND 1 = 1
+WHERE c.ESTADO IN ('ENVIADO', 'ENVIADO_CON_INCONSISTENCIAS')
+  AND c.FECHA_CORTE BETWEEN DATE '2025-10-01' AND DATE '2026-09-30'
+GROUP BY c.CORTE_ID, c.FECHA_CORTE
+ORDER BY c.FECHA_CORTE, c.CORTE_ID;
+SELECT PLAN_TABLE_OUTPUT FROM TABLE(DBMS_XPLAN.DISPLAY(NULL, 'DASH_EVOLUCION', 'TYPICAL'));
+
+-- ── Score: 12 cortes mensuales por deudor ────────────────────────────────────
+EXPLAIN PLAN SET STATEMENT_ID = 'SCORE' FOR
+WITH cortes_mes AS (
+    SELECT c.CORTE_ID, c.FECHA_CORTE,
+           ROW_NUMBER() OVER (PARTITION BY TRUNC(c.FECHA_CORTE, 'MM')
+                              ORDER BY c.FECHA_CORTE DESC, c.CORTE_ID DESC) AS POSICION
+    FROM NEXOVOLT.NV_CORTE c
+    WHERE c.ESTADO IN ('ENVIADO', 'ENVIADO_CON_INCONSISTENCIAS')
+      AND c.FECHA_CORTE >= ADD_MONTHS(TRUNC(DATE '2026-09-30', 'MM'), -11)
+      AND c.FECHA_CORTE <= DATE '2026-09-30'
+), cortes AS (
+    SELECT CORTE_ID, FECHA_CORTE FROM cortes_mes WHERE POSICION = 1
+), detalle_activo AS (
+    SELECT rd.CORTE_ID, rd.NUMERO_IDENTIFICACION, rd.NOMBRE_TITULAR,
+           rd.VALOR_MORA, rd.VALOR_SALDO, rd.CUOTAS_MORA, rd.VALOR_REAL_PAGADO
+    FROM NEXOVOLT.NV_REPORTE_DETALLE rd
+    JOIN NEXOVOLT.NV_OBLIGACION o ON o.OBLIGACION_ID = rd.OBLIGACION_ID
+    WHERE rd.ESTADO_TU NOT IN ('02', '07') AND NVL(o.ELIMINADA, 'N') = 'N'
+)
+SELECT rd.NUMERO_IDENTIFICACION, MAX(rd.NOMBRE_TITULAR), c.FECHA_CORTE,
+       NVL(SUM(NVL(rd.VALOR_MORA, 0)), 0),
+       NVL(SUM(NVL(rd.VALOR_SALDO, 0)), 0),
+       NVL(SUM(NVL(rd.CUOTAS_MORA, 0)), 0),
+       NVL(MAX(CASE WHEN NVL(rd.VALOR_REAL_PAGADO, 0) > 0
+                     AND NVL(rd.VALOR_MORA, 0) > 0 THEN 1 ELSE 0 END), 0),
+       (SELECT COUNT(*) FROM cortes)
+FROM cortes c LEFT JOIN detalle_activo rd ON rd.CORTE_ID = c.CORTE_ID
+GROUP BY rd.NUMERO_IDENTIFICACION, c.FECHA_CORTE
+ORDER BY c.FECHA_CORTE, rd.NUMERO_IDENTIFICACION;
+SELECT PLAN_TABLE_OUTPUT FROM TABLE(DBMS_XPLAN.DISPLAY(NULL, 'SCORE', 'TYPICAL'));
+
+-- ── Cumplimiento del corte (panel, avisos previos y revision juridica) ────────
+-- ciclo/cumplimiento.py (_SQL_FILAS_CORTE): una subconsulta por obligacion que busca
+-- sus filas en cortes enviados anteriores. Revisar si accede por indice a OBLIGACION_ID
+-- o recorre NV_REPORTE_DETALLE completa por cada fila.
+EXPLAIN PLAN SET STATEMENT_ID = 'CUMPLIMIENTO' FOR
+SELECT o.OBLIGACION_ID, o.NUMERO_OBLIGACION_TU, rd.NOMBRE_TITULAR, rd.ESTADO_TU,
+       rd.VALOR_MORA, rd.DIAS_MORA, NVL(o.ELIMINADA, 'N'), c.FECHA_CORTE,
+       (SELECT CASE WHEN COUNT(*) > 0 THEN 'S' ELSE 'N' END
+        FROM NEXOVOLT.NV_REPORTE_DETALLE ra JOIN NEXOVOLT.NV_CORTE ca ON ca.CORTE_ID = ra.CORTE_ID
+        WHERE ra.OBLIGACION_ID = o.OBLIGACION_ID AND ra.VALOR_MORA > 0
+          AND ca.ESTADO IN ('ENVIADO', 'ENVIADO_CON_INCONSISTENCIAS') AND ca.FECHA_CORTE < c.FECHA_CORTE)
+FROM NEXOVOLT.NV_OBLIGACION o
+JOIN NEXOVOLT.NV_REPORTE_DETALLE rd ON rd.OBLIGACION_ID = o.OBLIGACION_ID
+JOIN NEXOVOLT.NV_CORTE c ON c.CORTE_ID = rd.CORTE_ID
+WHERE rd.CORTE_ID = 901
+ORDER BY o.NUMERO_OBLIGACION_TU;
+SELECT PLAN_TABLE_OUTPUT FROM TABLE(DBMS_XPLAN.DISPLAY(NULL, 'CUMPLIMIENTO', 'TYPICAL'));
+
+-- Indices de NV_REPORTE_DETALLE (para leer los planes)
+SELECT INDEX_NAME, COLUMN_NAME, COLUMN_POSITION
+FROM ALL_IND_COLUMNS
+WHERE TABLE_OWNER = 'NEXOVOLT' AND TABLE_NAME = 'NV_REPORTE_DETALLE'
+ORDER BY INDEX_NAME, COLUMN_POSITION;
+
+-- Limpieza de PLAN_TABLE
+DELETE FROM PLAN_TABLE WHERE STATEMENT_ID IN
+    ('DASH_CORTES', 'DASH_INDICADORES', 'DASH_ESTADO', 'DASH_EDAD', 'DASH_RANKING', 'DASH_EVOLUCION', 'SCORE',
+     'CUMPLIMIENTO');
+COMMIT;

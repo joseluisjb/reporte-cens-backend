@@ -1,3 +1,4 @@
+from django.http import HttpResponse
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
@@ -6,15 +7,21 @@ from rest_framework.views import APIView
 from config.formatos import fecha_str
 from config.paginacion import parsear_paginacion
 from usuarios.permisos import EsAnalista
-from ciclo import servicios
+from ciclo import cumplimiento, reportes_complementarios, score_servicios, servicios
 from ciclo.serializers import (
+    AvisoPrevioCreateSerializer,
+    AvisosPreviosMasivosSerializer,
+    ConceptoJuridicoCreateSerializer,
     CicloCreateSerializer,
     CicloResumenSerializer,
     CicloDetalleSerializer,
+    DashboardFiltrosSerializer,
     MatrizEstadosSerializer,
     ObligacionResumenSerializer,
     ObligacionDetalleSerializer,
+    RevisionJuridicaSerializer,
     ResumenObligacionesSerializer,
+    ScoreCarteraSerializer,
 )
 
 
@@ -77,6 +84,9 @@ class CicloViewSet(viewsets.ViewSet):
         return Response(CicloDetalleSerializer(ciclo).data)
 
 
+_NO_ENCONTRADA = {"detail": "Obligación no encontrada."}
+
+
 class ObligacionesViewSet(viewsets.ViewSet):
     permission_classes = [EsAnalista]
     lookup_value_regex = r"\d+"
@@ -135,6 +145,22 @@ class ObligacionesViewSet(viewsets.ViewSet):
             ).data,
         })
 
+    @action(detail=True, methods=["get"])
+    def reportes(self, request, pk=None):
+        """RF32: archivos para TransUnion en que se incluyó la obligación."""
+        try:
+            return Response(servicios.reportes_de_obligacion(int(pk)))
+        except servicios.ObligacionNoEncontrada:
+            return Response(_NO_ENCONTRADA, status=status.HTTP_404_NOT_FOUND)
+
+    @action(detail=True, methods=["get"])
+    def cumplimiento(self, request, pk=None):
+        """RF32, RF36, RF37, RF56: aviso previo, revisión jurídica y retención en el último corte."""
+        try:
+            return Response(cumplimiento.obtener_cumplimiento(int(pk)))
+        except cumplimiento.ObligacionNoEncontrada:
+            return Response(_NO_ENCONTRADA, status=status.HTTP_404_NOT_FOUND)
+
     @action(detail=False, methods=["get"])
     def resumen(self, request):
         resultado = servicios.obtener_resumen_obligaciones()
@@ -173,8 +199,272 @@ class ObligacionesViewSet(viewsets.ViewSet):
         return Response(ObligacionDetalleSerializer(obl).data)
 
 
+class AvisosPreviosViewSet(viewsets.ViewSet):
+    permission_classes = [EsAnalista]
+
+    def list(self, request):
+        serializer = AvisosPreviosMasivosSerializer(
+            data={"fecha_corte": request.query_params.get("fecha_corte")}
+        )
+        serializer.is_valid(raise_exception=True)
+        avisos = cumplimiento.avisos_previos_en_corte(
+            serializer.validated_data["fecha_corte"]
+        )
+        return Response(avisos)
+
+    def create(self, request):
+        serializer = AvisoPrevioCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        datos = serializer.validated_data
+        try:
+            aviso = cumplimiento.registrar_aviso_previo(
+                datos["numero_obligacion"],
+                datos["medio"],
+                fecha_entrega=datos.get("fecha_entrega"),
+                usuario=request.user,
+            )
+        except cumplimiento.ObligacionNoEncontrada:
+            return Response(_NO_ENCONTRADA, status=status.HTTP_404_NOT_FOUND)
+        except cumplimiento.AvisoNoRequerido:
+            return Response(
+                {
+                    "detail": "La obligación no está en mora en el corte actual.",
+                    "code": "aviso_no_requerido",
+                },
+                status=status.HTTP_409_CONFLICT,
+            )
+        except cumplimiento.ContactoNoDisponible as exc:
+            return Response(
+                {
+                    "detail": f"La obligación no tiene un contacto válido para {exc.medio}.",
+                    "code": "sin_contacto",
+                },
+                status=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            )
+        except cumplimiento.AvisoVigente:
+            return Response(
+                {"detail": "Ya existe un aviso previo vigente para esta obligación."},
+                status=status.HTTP_409_CONFLICT,
+            )
+        except cumplimiento.FechaEntregaFutura:
+            return Response(
+                {"fecha_entrega": ["La fecha de entrega no puede ser futura."]},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        except cumplimiento.EnvioAvisoFallido:
+            return Response(
+                {
+                    "detail": "No fue posible enviar la notificación. Intenta de nuevo.",
+                    "code": "servicio_notificaciones",
+                },
+                status=status.HTTP_502_BAD_GATEWAY,
+            )
+        return Response(aviso, status=status.HTTP_201_CREATED)
+
+    @action(detail=False, methods=["post"], url_path="masivo")
+    def masivo(self, request):
+        serializer = AvisosPreviosMasivosSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            resultado = cumplimiento.enviar_avisos_previos_masivos(
+                serializer.validated_data["fecha_corte"],
+                usuario=request.user,
+            )
+        except cumplimiento.ObligacionNoEncontrada:
+            return Response(
+                {"detail": "Una obligación del corte ya no existe."},
+                status=status.HTTP_409_CONFLICT,
+            )
+        except cumplimiento.AvisoNoRequerido:
+            return Response(
+                {"detail": "Una obligación del corte ya no requiere aviso previo."},
+                status=status.HTTP_409_CONFLICT,
+            )
+        except cumplimiento.ContactoNoDisponible as exc:
+            return Response(
+                {
+                    "detail": f"La obligación no tiene un contacto válido para {exc.medio}.",
+                    "code": "sin_contacto",
+                },
+                status=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            )
+        except cumplimiento.AvisoVigente:
+            return Response(
+                {"detail": "Ya existe un aviso previo vigente para una obligación del corte."},
+                status=status.HTTP_409_CONFLICT,
+            )
+        except cumplimiento.EnvioAvisoFallido:
+            return Response(
+                {
+                    "detail": "No fue posible enviar la notificación. Intenta de nuevo.",
+                    "code": "servicio_notificaciones",
+                },
+                status=status.HTTP_502_BAD_GATEWAY,
+            )
+        return Response(resultado)
+
+
+class RevisionJuridicaView(APIView):
+    permission_classes = [EsAnalista]
+
+    def get(self, request):
+        revisiones = cumplimiento.listar_revision_juridica()
+        return Response(RevisionJuridicaSerializer(revisiones, many=True).data)
+
+
+class RevisionJuridicaDetalleView(APIView):
+    permission_classes = [EsAnalista]
+
+    def put(self, request, numero_obligacion):
+        serializer = ConceptoJuridicoCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            revision = cumplimiento.registrar_concepto_juridico(
+                numero_obligacion,
+                serializer.validated_data,
+                usuario=request.user,
+            )
+        except cumplimiento.RevisionJuridicaNoEncontrada:
+            return Response(
+                {"detail": "No hay una revisión jurídica vigente para la obligación."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        return Response(RevisionJuridicaSerializer(revision).data)
+
+
 class PanelView(APIView):
     permission_classes = [EsAnalista]
 
     def get(self, request):
-        return Response(servicios.obtener_panel_resumen())
+        try:
+            resumen = servicios.obtener_panel_resumen()
+        except (
+            score_servicios.ParametrosScoreNoEncontrados,
+            score_servicios.ParametrosScoreInvalidos,
+        ):
+            return Response(
+                {"detail": "No hay parámetros válidos para calcular el score de riesgo."},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+        return Response(resumen)
+
+
+class ScoreView(APIView):
+    permission_classes = [EsAnalista]
+
+    def get(self, request):
+        nivel = request.query_params.get("nivel")
+        if nivel is not None and nivel not in score_servicios.score.NIVELES:
+            return Response(
+                {"nivel": ["Debe ser ALTO, MEDIO o BAJO."]},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        try:
+            resultado = score_servicios.obtener_score_cartera(nivel=nivel)
+        except (
+            score_servicios.ParametrosScoreNoEncontrados,
+            score_servicios.ParametrosScoreInvalidos,
+        ):
+            return Response(
+                {"detail": "No hay parámetros válidos para calcular el score de riesgo."},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+        return Response(ScoreCarteraSerializer(resultado).data)
+
+
+class DashboardView(APIView):
+    permission_classes = [EsAnalista]
+
+    def get(self, request):
+        serializer = DashboardFiltrosSerializer(data=request.query_params)
+        serializer.is_valid(raise_exception=True)
+        filtros = serializer.validated_data
+        return Response(servicios.obtener_dashboard(**filtros))
+
+
+class ReportesComplementariosViewSet(viewsets.ViewSet):
+    """RF33, pantalla 17: reportes de consulta en Excel o PDF. Solo el Analista de Cartera."""
+    permission_classes = [EsAnalista]
+    lookup_value_regex = r"\d+"
+
+    @action(detail=False, methods=["get"])
+    def tipos(self, request):
+        corte_id = request.query_params.get("corte_id")
+        if corte_id is not None and not corte_id.isdigit():
+            return Response(
+                {"corte_id": ["Indica el id numérico del corte."]},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        try:
+            return Response(reportes_complementarios.tipos_disponibles(
+                int(corte_id) if corte_id is not None else None
+            ))
+        except reportes_complementarios.CorteNoEncontrado:
+            return Response(_CORTE_NO_ENCONTRADO, status=status.HTTP_404_NOT_FOUND)
+        except (
+            score_servicios.ParametrosScoreNoEncontrados,
+            score_servicios.ParametrosScoreInvalidos,
+        ):
+            return Response(
+                {"detail": "No hay parámetros válidos para calcular el score de riesgo."},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+
+    def list(self, request):
+        return Response(reportes_complementarios.listar_reportes())
+
+    def create(self, request):
+        datos = request.data if isinstance(request.data, dict) else {}
+        tipo, formato = datos.get("tipo"), datos.get("formato")
+        corte_id, obligacion_id = datos.get("corte_id"), datos.get("obligacion_id")
+        es_historico = tipo == reportes_complementarios.HISTORICO
+
+        errores = {}
+        if tipo not in reportes_complementarios.TIPOS and not es_historico:
+            errores["tipo"] = ["Elige un tipo de reporte."]
+        if formato not in reportes_complementarios.FORMATOS:
+            errores["formato"] = ["Elige Excel o PDF."]
+        if es_historico and not _es_entero(obligacion_id):
+            errores["obligacion_id"] = ["Indica la obligación."]
+        if corte_id is not None and not _es_entero(corte_id):
+            errores["corte_id"] = ["Indica el id numérico del corte."]
+        if errores:
+            return Response(errores, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            reporte = reportes_complementarios.generar_reporte(
+                tipo, formato, corte_id=corte_id, obligacion_id=obligacion_id, usuario=request.user,
+            )
+        except reportes_complementarios.CorteNoEncontrado:
+            return Response(_CORTE_NO_ENCONTRADO, status=status.HTTP_404_NOT_FOUND)
+        except (reportes_complementarios.ObligacionNoEncontrada,
+                servicios.ObligacionNoEncontrada):
+            return Response(_NO_ENCONTRADA, status=status.HTTP_404_NOT_FOUND)
+        except (
+            score_servicios.ParametrosScoreNoEncontrados,
+            score_servicios.ParametrosScoreInvalidos,
+        ):
+            return Response(
+                {"detail": "No hay parámetros válidos para calcular el score de riesgo."},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+        return Response(reporte, status=status.HTTP_201_CREATED)
+
+    @action(detail=True, methods=["get"])
+    def descarga(self, request, pk=None):
+        try:
+            nombre, tipo, contenido = reportes_complementarios.contenido_reporte(int(pk))
+        except reportes_complementarios.ReporteNoEncontrado:
+            return Response(
+                {"detail": "Reporte no encontrado."}, status=status.HTTP_404_NOT_FOUND
+            )
+        respuesta = HttpResponse(contenido, content_type=tipo)
+        respuesta["Content-Disposition"] = f'attachment; filename="{nombre}"'
+        return respuesta
+
+
+_CORTE_NO_ENCONTRADO = {"detail": "Corte no encontrado."}
+
+
+def _es_entero(valor):
+    return isinstance(valor, int) and not isinstance(valor, bool) and valor > 0

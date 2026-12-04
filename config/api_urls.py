@@ -11,9 +11,23 @@ from parametros.views import (
     GrupoConceptoViewSet,
     HomologacionEstadosView,
     HomologacionEstadoView,
+    ParametrosScoreView,
+    SimularScoreView,
+    HistorialScoreView,
 )
-from cartera.views import ArchivoViewSet, ExtraccionViewSet
-from ciclo.views import CicloViewSet, MatrizEstadosView, ObligacionesViewSet, PanelView
+from cartera.views import ArchivoViewSet, ExtraccionViewSet, RespaldosViewSet
+from ciclo.views import (
+    AvisosPreviosViewSet,
+    CicloViewSet,
+    DashboardView,
+    MatrizEstadosView,
+    ObligacionesViewSet,
+    PanelView,
+    RevisionJuridicaDetalleView,
+    RevisionJuridicaView,
+    ReportesComplementariosViewSet,
+    ScoreView,
+)
 from novedades.views import EliminacionesViewSet, NovedadesViewSet
 from novedades.rectificaciones_views import RectificacionesViewSet
 from novedades.reclamos_views import ReclamosViewSet
@@ -36,8 +50,10 @@ router.register("conceptos", ConceptoViewSet, basename="concepto")
 router.register("grupos-conceptos", GrupoConceptoViewSet, basename="grupo-concepto")
 router.register("extracciones", ExtraccionViewSet, basename="extraccion")
 router.register("archivos", ArchivoViewSet, basename="archivo")
+router.register("respaldos", RespaldosViewSet, basename="respaldo")
 router.register("ciclos", CicloViewSet, basename="ciclo")
 router.register("obligaciones", ObligacionesViewSet, basename="obligacion")
+router.register("avisos-previos", AvisosPreviosViewSet, basename="aviso-previo")
 router.register("historial/reportes", ReporteViewSet, basename="historial-reporte")
 router.register("historial/deudores", DeudorViewSet, basename="historial-deudor")
 router.register("novedades", NovedadesViewSet, basename="novedad")
@@ -45,6 +61,9 @@ router.register("eliminaciones", EliminacionesViewSet, basename="eliminacion")
 router.register("rectificaciones", RectificacionesViewSet, basename="rectificacion")
 router.register("reclamos", ReclamosViewSet, basename="reclamo")
 router.register("refinanciaciones", RefinanciacionesViewSet, basename="refinanciacion")
+router.register(
+    "reportes-complementarios", ReportesComplementariosViewSet, basename="reporte-complementario"
+)
 
 urlpatterns = [
     path("salud/", SaludView.as_view(), name="salud"),
@@ -68,5 +87,16 @@ urlpatterns = [
         name="homologacion-estado",
     ),
     path("catalogos/<str:nombre>/", CatalogoView.as_view(), name="catalogo"),
+    path("revision-juridica/", RevisionJuridicaView.as_view(), name="revision-juridica"),
+    path(
+        "revision-juridica/<path:numero_obligacion>/",
+        RevisionJuridicaDetalleView.as_view(),
+        name="revision-juridica-detalle",
+    ),
     path("panel/resumen/", PanelView.as_view(), name="panel-resumen"),
+    path("score/", ScoreView.as_view(), name="score"),
+    path("parametros/score/", ParametrosScoreView.as_view(), name="parametros-score"),
+    path("parametros/score/simular/", SimularScoreView.as_view(), name="parametros-score-simular"),
+    path("parametros/score/historial/", HistorialScoreView.as_view(), name="parametros-score-historial"),
+    path("dashboard/", DashboardView.as_view(), name="dashboard"),
 ] + router.urls

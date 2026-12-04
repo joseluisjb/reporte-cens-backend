@@ -20,6 +20,93 @@ class CicloCreateSerializer(serializers.Serializer):
         return value
 
 
+class DashboardFiltrosSerializer(serializers.Serializer):
+    desde = serializers.DateField(required=False)
+    hasta = serializers.DateField(required=False)
+    rango_mora = serializers.ChoiceField(
+        choices=(
+            "todas",
+            "al_dia",
+            "1-29",
+            "30-89",
+            "90-179",
+            "180-359",
+            "360+",
+        ),
+        default="todas",
+        error_messages={"invalid_choice": "Elige un rango de mora válido."},
+    )
+    orden = serializers.ChoiceField(
+        choices=("monto", "dias"),
+        default="monto",
+        error_messages={"invalid_choice": "Elige monto o días."},
+    )
+
+    def validate(self, attrs):
+        desde, hasta = attrs.get("desde"), attrs.get("hasta")
+        if desde is not None and hasta is not None and desde > hasta:
+            raise serializers.ValidationError(
+                {"hasta": ["Debe ser igual o posterior a desde."]}
+            )
+        return attrs
+
+
+class AvisoPrevioCreateSerializer(serializers.Serializer):
+    numero_obligacion = serializers.CharField(max_length=20, trim_whitespace=True)
+    medio = serializers.ChoiceField(choices=("CORREO", "SMS", "CARTA"))
+    fecha_entrega = serializers.DateField(required=False)
+
+    def validate(self, attrs):
+        if attrs["medio"] == "CARTA" and "fecha_entrega" not in attrs:
+            raise serializers.ValidationError(
+                {"fecha_entrega": ["Este campo es obligatorio para CARTA."]}
+            )
+        if attrs["medio"] != "CARTA" and "fecha_entrega" in attrs:
+            raise serializers.ValidationError(
+                {"fecha_entrega": ["Solo se admite para el medio CARTA."]}
+            )
+        return attrs
+
+
+class AvisosPreviosMasivosSerializer(serializers.Serializer):
+    fecha_corte = serializers.DateField()
+
+
+class ConceptoJuridicoCreateSerializer(serializers.Serializer):
+    decision = serializers.ChoiceField(choices=("REPORTAR", "NO_REPORTAR"))
+    referencia = serializers.CharField(max_length=80, trim_whitespace=True)
+    fecha = serializers.DateField()
+    observacion = serializers.CharField(
+        max_length=200,
+        required=False,
+        allow_null=True,
+        allow_blank=True,
+    )
+
+
+class ConceptoJuridicoSerializer(serializers.Serializer):
+    decision = serializers.ChoiceField(choices=("REPORTAR", "NO_REPORTAR"))
+    referencia = serializers.CharField()
+    fecha = serializers.DateField()
+    observacion = serializers.CharField()
+    registrado_por = serializers.CharField(allow_null=True)
+
+
+class RevisionJuridicaSerializer(serializers.Serializer):
+    numero_obligacion = serializers.CharField()
+    nombre_titular = serializers.CharField()
+    alerta_juridica = serializers.ChoiceField(
+        choices=("PRIMER_REPORTE_TARDIO", "DATO_CADUCADO")
+    )
+    fecha_exigibilidad = serializers.DateField()
+    valor_mora = serializers.IntegerField(min_value=0)
+    concepto_juridico = ConceptoJuridicoSerializer(allow_null=True)
+    retencion = serializers.ChoiceField(
+        choices=("AVISO_PREVIO", "REVISION_JURIDICA"),
+        allow_null=True,
+    )
+
+
 class ReglaAplicadaSerializer(serializers.Serializer):
     rf = serializers.CharField()
     texto = serializers.CharField()
@@ -114,6 +201,29 @@ class ResumenObligacionesSerializer(serializers.Serializer):
     eliminadas = serializers.IntegerField()
     por_cuotas_mora = PorCuotasMoraSerializer()
     financiaciones_nuevas = FinanciacionNuevaSerializer(many=True)
+
+
+class VariablesScoreSerializer(serializers.Serializer):
+    veces_en_mora = serializers.IntegerField()
+    monto_promedio_adeudado = serializers.IntegerField()
+    tendencia_cuotas = serializers.IntegerField()
+    pagos_parciales = serializers.IntegerField()
+
+
+class DeudorScoreSerializer(serializers.Serializer):
+    nombre_deudor = serializers.CharField()
+    numero_identificacion = serializers.CharField()
+    score = serializers.IntegerField(min_value=0, max_value=100)
+    nivel = serializers.ChoiceField(choices=("ALTO", "MEDIO", "BAJO"))
+    variables = VariablesScoreSerializer()
+
+
+class ScoreCarteraSerializer(serializers.Serializer):
+    fecha_corte = serializers.DateField(allow_null=True)
+    nivel = serializers.ChoiceField(choices=("ALTO", "MEDIO", "BAJO"), allow_null=True)
+    umbral = serializers.IntegerField()
+    total = serializers.IntegerField()
+    resultados = DeudorScoreSerializer(many=True)
 
 
 class ObligacionResumenSerializer(serializers.Serializer):
