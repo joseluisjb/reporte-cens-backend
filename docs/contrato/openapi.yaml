@@ -3545,7 +3545,7 @@ paths:
       tags: [Parámetros]
       summary: Simular el efecto de nuevos parámetros sin guardarlos (RF41)
       operationId: simularParametrosScore
-      x-roles: [Analista de Cartera, Administrador]
+      x-roles: [Administrador]
       requestBody:
         required: true
         content:
@@ -3567,7 +3567,7 @@ paths:
       tags: [Parámetros]
       summary: Consultar historial de cambios de score (RF41)
       operationId: historialParametrosScore
-      x-roles: [Analista de Cartera, Administrador]
+      x-roles: [Administrador]
       responses:
         '200':
           description: Historial del más reciente al más antiguo.
