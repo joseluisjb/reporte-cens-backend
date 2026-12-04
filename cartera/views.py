@@ -148,6 +148,14 @@ class ExtraccionViewSet(viewsets.ViewSet):
                 },
                 status=status.HTTP_409_CONFLICT,
             )
+        except servicios.SinRespaldo:
+            return Response(
+                {
+                    "detail": "El archivo no tiene copia de respaldo: vuelve a generarlo.",
+                    "code": "sin_respaldo",
+                },
+                status=status.HTTP_409_CONFLICT,
+            )
         except servicios.FechaInvalida as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
         return Response(CorteResumenSerializer(corte).data)
@@ -286,3 +294,31 @@ class ArchivoViewSet(viewsets.ViewSet):
                 status=status.HTTP_422_UNPROCESSABLE_ENTITY,
             )
         return Response(ResultadosCargueSerializer(resultado).data, status=status.HTTP_201_CREATED)
+
+
+class RespaldosViewSet(viewsets.ViewSet):
+    permission_classes = [EsAnalista]
+    lookup_value_regex = r"\d+"
+
+    def list(self, request):
+        return Response(servicios.listar_respaldos())
+
+    @action(detail=True, methods=["get"], url_path="descarga",
+            renderer_classes=[JSONRenderer, TextoPlanoRenderer])
+    def descarga(self, request, pk=None):
+        try:
+            hash_sha256, nombre, contenido = servicios.contenido_respaldo(int(pk))
+        except servicios.RespaldoNoEncontrado:
+            return Response({"detail": "Respaldo no encontrado."}, status=status.HTTP_404_NOT_FOUND)
+        respuesta = HttpResponse(contenido, content_type="text/plain; charset=windows-1252")
+        respuesta["Content-Disposition"] = f'attachment; filename="{nombre}.txt"'
+        respuesta["X-Hash-SHA256"] = hash_sha256
+        return respuesta
+
+    @action(detail=True, methods=["post"], url_path="verificar")
+    def verificar(self, request, pk=None):
+        try:
+            respaldo = servicios.verificar_respaldo(int(pk))
+        except servicios.RespaldoNoEncontrado:
+            return Response({"detail": "Respaldo no encontrado."}, status=status.HTTP_404_NOT_FOUND)
+        return Response(respaldo)
