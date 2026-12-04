@@ -209,6 +209,7 @@ def test_envio_masivo_solo_envia_obligaciones_sin_aviso():
     assert resultado == {
         "enviados": 1,
         "numeros_obligacion": ["2259-1001"],
+        "omitidas": [],
     }
     registrar.assert_called_once_with(
         "2259-1001",
@@ -216,6 +217,46 @@ def test_envio_masivo_solo_envia_obligaciones_sin_aviso():
         fecha_corte=date(2026, 10, 31),
         usuario=None,
     )
+
+
+def test_envio_masivo_omite_obligaciones_sin_correo():
+    filas = [
+        {
+            "numero_obligacion": "2259-1001",
+            "situacion_aviso": "SIN_AVISO",
+            "retencion": "AVISO_PREVIO",
+        },
+        {
+            "numero_obligacion": "2259-1003",
+            "situacion_aviso": "SIN_AVISO",
+            "retencion": "AVISO_PREVIO",
+        },
+        {
+            "numero_obligacion": "2259-1004",
+            "situacion_aviso": "SIN_AVISO",
+            "retencion": "AVISO_PREVIO",
+        },
+    ]
+
+    def _registrar(numero, *args, **kwargs):
+        if numero == "2259-1003":
+            raise cumplimiento.ContactoNoDisponible("CORREO")
+        return {"numero_obligacion": numero}
+
+    with patch(
+        "ciclo.cumplimiento.avisos_previos_en_corte",
+        return_value=filas,
+    ), patch(
+        "ciclo.cumplimiento.registrar_aviso_previo",
+        side_effect=_registrar,
+    ):
+        resultado = cumplimiento.enviar_avisos_previos_masivos(date(2026, 10, 31))
+
+    assert resultado == {
+        "enviados": 2,
+        "numeros_obligacion": ["2259-1001", "2259-1004"],
+        "omitidas": ["2259-1003"],
+    }
 
 
 def test_carta_registra_fecha_entrega_y_contacto_enmascarado():
@@ -296,14 +337,18 @@ def test_carta_no_acepta_fecha_futura():
     assert "fecha_entrega" in response.data
 
 
-def test_post_masivo_retorna_solo_conteo_y_numeros_enviados():
+def test_post_masivo_retorna_conteo_enviados_y_omitidas():
     request = APIRequestFactory().post(
         "/api/avisos-previos/masivo/",
         {"fecha_corte": "2026-10-31"},
         format="json",
     )
     force_authenticate(request, user=_usuario())
-    resultado = {"enviados": 1, "numeros_obligacion": ["2259-1001"]}
+    resultado = {
+        "enviados": 1,
+        "numeros_obligacion": ["2259-1001"],
+        "omitidas": ["2259-1002"],
+    }
     with patch(
         "ciclo.views.cumplimiento.enviar_avisos_previos_masivos",
         return_value=resultado,

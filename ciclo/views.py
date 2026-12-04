@@ -280,14 +280,6 @@ class AvisosPreviosViewSet(viewsets.ViewSet):
                 {"detail": "Una obligación del corte ya no requiere aviso previo."},
                 status=status.HTTP_409_CONFLICT,
             )
-        except cumplimiento.ContactoNoDisponible as exc:
-            return Response(
-                {
-                    "detail": f"La obligación no tiene un contacto válido para {exc.medio}.",
-                    "code": "sin_contacto",
-                },
-                status=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            )
         except cumplimiento.AvisoVigente:
             return Response(
                 {"detail": "Ya existe un aviso previo vigente para una obligación del corte."},

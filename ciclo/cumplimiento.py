@@ -685,13 +685,18 @@ def registrar_aviso_previo(
 def enviar_avisos_previos_masivos(fecha_corte, usuario=None):
     filas = avisos_previos_en_corte(fecha_corte)
     enviados = []
+    omitidas = []
     for fila in filas:
         if fila["situacion_aviso"] == "SIN_AVISO" and fila["retencion"] == "AVISO_PREVIO":
-            aviso = registrar_aviso_previo(
-                fila["numero_obligacion"],
-                "CORREO",
-                fecha_corte=fecha_corte,
-                usuario=usuario,
-            )
+            try:
+                aviso = registrar_aviso_previo(
+                    fila["numero_obligacion"],
+                    "CORREO",
+                    fecha_corte=fecha_corte,
+                    usuario=usuario,
+                )
+            except ContactoNoDisponible:
+                omitidas.append(fila["numero_obligacion"])
+                continue
             enviados.append(aviso["numero_obligacion"])
-    return {"enviados": len(enviados), "numeros_obligacion": enviados}
+    return {"enviados": len(enviados), "numeros_obligacion": enviados, "omitidas": omitidas}
