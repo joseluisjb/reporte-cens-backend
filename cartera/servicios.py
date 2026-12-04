@@ -1466,7 +1466,7 @@ def _fila_a_respaldo(fila, nombres):
     return {
         "id": respaldo_id,
         "archivo_id": archivo_id,
-        "nombre_archivo": nombre,
+        "nombre_archivo": f"{nombre}.txt",
         "corte_id": corte_id,
         "fecha_corte": fecha_str(fecha_corte),
         "fecha_respaldo": timestamp_str(fecha_respaldo),
