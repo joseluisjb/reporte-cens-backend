@@ -11,6 +11,9 @@ from parametros.views import (
     GrupoConceptoViewSet,
     HomologacionEstadosView,
     HomologacionEstadoView,
+    ParametrosScoreView,
+    SimularScoreView,
+    HistorialScoreView,
 )
 from cartera.views import ArchivoViewSet, ExtraccionViewSet
 from ciclo.views import (
@@ -91,5 +94,8 @@ urlpatterns = [
     ),
     path("panel/resumen/", PanelView.as_view(), name="panel-resumen"),
     path("score/", ScoreView.as_view(), name="score"),
+    path("parametros/score/", ParametrosScoreView.as_view(), name="parametros-score"),
+    path("parametros/score/simular/", SimularScoreView.as_view(), name="parametros-score-simular"),
+    path("parametros/score/historial/", HistorialScoreView.as_view(), name="parametros-score-historial"),
     path("dashboard/", DashboardView.as_view(), name="dashboard"),
 ] + router.urls

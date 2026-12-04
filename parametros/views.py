@@ -14,7 +14,13 @@ from parametros.serializers import (
     EntidadSerializer,
     HomologacionActualizarSerializer,
     HomologacionSerializer,
+    ParametrosScoreActualizarSerializer,
+    ParametrosScoreSerializer,
+    ScoreHistorialSerializer,
+    SimulacionScoreSerializer,
 )
+from parametros import score_servicios
+from ciclo import score_servicios as score_cartera_servicios
 
 
 class ConceptoViewSet(viewsets.ViewSet):
@@ -178,6 +184,73 @@ class EntidadView(APIView):
         serializer.is_valid(raise_exception=True)
         entidad = servicios.guardar_entidad(serializer.validated_data, usuario=request.user)
         return Response(EntidadSerializer(entidad).data)
+
+
+class ParametrosScoreView(APIView):
+    def get_permissions(self):
+        if self.request.method == "PUT":
+            return [EsAdministrador()]
+        return [EsAnalistaOAdministrador()]
+
+    def get(self, request):
+        try:
+            parametros_score = score_servicios.obtener_parametros_score()
+        except (
+            score_servicios.ParametrosScoreNoEncontrados,
+            score_servicios.ParametrosScoreInvalidos,
+        ):
+            return Response(
+                {"detail": "No hay parámetros válidos para el score de riesgo."},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+        return Response(ParametrosScoreSerializer(parametros_score).data)
+
+    def put(self, request):
+        serializer = ParametrosScoreActualizarSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            parametros_score = score_servicios.guardar_parametros_score(
+                serializer.validated_data,
+                usuario=request.user,
+            )
+        except (
+            score_servicios.ParametrosScoreNoEncontrados,
+            score_servicios.ParametrosScoreInvalidos,
+        ):
+            return Response(
+                {"detail": "No se pudieron guardar los parámetros de score."},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+        return Response(ParametrosScoreSerializer(parametros_score).data)
+
+
+class SimularScoreView(APIView):
+    permission_classes = [EsAdministrador]
+
+    def post(self, request):
+        serializer = ParametrosScoreActualizarSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            resultado = score_servicios.simular_parametros_score(serializer.validated_data)
+        except (
+            score_servicios.ParametrosScoreInvalidos,
+            score_cartera_servicios.ParametrosScoreInvalidos,
+            score_cartera_servicios.ParametrosScoreNoEncontrados,
+        ):
+            return Response(
+                {"detail": "No hay parámetros válidos para simular el score de riesgo."},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+        return Response(SimulacionScoreSerializer(resultado).data)
+
+
+class HistorialScoreView(APIView):
+    permission_classes = [EsAdministrador]
+
+    def get(self, request):
+        return Response(ScoreHistorialSerializer(
+            score_servicios.obtener_historial_score(), many=True
+        ).data)
 
 
 class EstadosTUView(APIView):
