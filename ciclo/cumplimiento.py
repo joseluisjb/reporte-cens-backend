@@ -128,6 +128,29 @@ def plazo_aviso(conexion=None):
         return PLAZO_AVISO_POR_DEFECTO
 
 
+def guardar_plazo_aviso(valor, usuario=None):
+    """Persiste PLAZO_AVISO_PREVIO en NV_PARAMETRO y deja trazabilidad en la bitácora."""
+    with transaction.atomic():
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "MERGE INTO NEXOVOLT.NV_PARAMETRO d "
+                "USING (SELECT %s AS CLAVE, %s AS VALOR FROM DUAL) s "
+                "ON (d.CLAVE = s.CLAVE) "
+                "WHEN MATCHED THEN UPDATE SET d.VALOR = s.VALOR, "
+                "d.FECHA_MODIFICACION = SYSTIMESTAMP "
+                "WHEN NOT MATCHED THEN INSERT (CLAVE, VALOR) "
+                "VALUES (s.CLAVE, s.VALOR)",
+                ["PLAZO_AVISO_PREVIO", str(valor)],
+            )
+    with tolerar_fallo_bitacora("PLAZO_AVISO_ACTUALIZADO"):
+        registrar_bitacora(
+            "PLAZO_AVISO_ACTUALIZADO", "NV_PARAMETRO", "PLAZO_AVISO_PREVIO",
+            f"{valor} días calendario",
+            usuario=usuario,
+        )
+    return valor
+
+
 def _nombres(ids):
     ids = {i for i in ids if i is not None}
     return dict(Usuario.objects.filter(pk__in=ids).values_list("pk", "nombre")) if ids else {}
@@ -685,13 +708,18 @@ def registrar_aviso_previo(
 def enviar_avisos_previos_masivos(fecha_corte, usuario=None):
     filas = avisos_previos_en_corte(fecha_corte)
     enviados = []
+    omitidas = []
     for fila in filas:
         if fila["situacion_aviso"] == "SIN_AVISO" and fila["retencion"] == "AVISO_PREVIO":
-            aviso = registrar_aviso_previo(
-                fila["numero_obligacion"],
-                "CORREO",
-                fecha_corte=fecha_corte,
-                usuario=usuario,
-            )
+            try:
+                aviso = registrar_aviso_previo(
+                    fila["numero_obligacion"],
+                    "CORREO",
+                    fecha_corte=fecha_corte,
+                    usuario=usuario,
+                )
+            except ContactoNoDisponible:
+                omitidas.append(fila["numero_obligacion"])
+                continue
             enviados.append(aviso["numero_obligacion"])
-    return {"enviados": len(enviados), "numeros_obligacion": enviados}
+    return {"enviados": len(enviados), "numeros_obligacion": enviados, "omitidas": omitidas}

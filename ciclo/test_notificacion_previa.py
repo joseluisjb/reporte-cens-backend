@@ -8,7 +8,7 @@ from django.test import override_settings
 from rest_framework.test import APIRequestFactory, force_authenticate
 
 from ciclo import cumplimiento
-from ciclo.views import AvisosPreviosViewSet
+from ciclo.views import AvisosPreviosViewSet, ParametrosAvisoPrevioView
 from tests.ayudas import usuario_con_rol
 
 
@@ -209,6 +209,7 @@ def test_envio_masivo_solo_envia_obligaciones_sin_aviso():
     assert resultado == {
         "enviados": 1,
         "numeros_obligacion": ["2259-1001"],
+        "omitidas": [],
     }
     registrar.assert_called_once_with(
         "2259-1001",
@@ -216,6 +217,46 @@ def test_envio_masivo_solo_envia_obligaciones_sin_aviso():
         fecha_corte=date(2026, 10, 31),
         usuario=None,
     )
+
+
+def test_envio_masivo_omite_obligaciones_sin_correo():
+    filas = [
+        {
+            "numero_obligacion": "2259-1001",
+            "situacion_aviso": "SIN_AVISO",
+            "retencion": "AVISO_PREVIO",
+        },
+        {
+            "numero_obligacion": "2259-1003",
+            "situacion_aviso": "SIN_AVISO",
+            "retencion": "AVISO_PREVIO",
+        },
+        {
+            "numero_obligacion": "2259-1004",
+            "situacion_aviso": "SIN_AVISO",
+            "retencion": "AVISO_PREVIO",
+        },
+    ]
+
+    def _registrar(numero, *args, **kwargs):
+        if numero == "2259-1003":
+            raise cumplimiento.ContactoNoDisponible("CORREO")
+        return {"numero_obligacion": numero}
+
+    with patch(
+        "ciclo.cumplimiento.avisos_previos_en_corte",
+        return_value=filas,
+    ), patch(
+        "ciclo.cumplimiento.registrar_aviso_previo",
+        side_effect=_registrar,
+    ):
+        resultado = cumplimiento.enviar_avisos_previos_masivos(date(2026, 10, 31))
+
+    assert resultado == {
+        "enviados": 2,
+        "numeros_obligacion": ["2259-1001", "2259-1004"],
+        "omitidas": ["2259-1003"],
+    }
 
 
 def test_carta_registra_fecha_entrega_y_contacto_enmascarado():
@@ -296,14 +337,18 @@ def test_carta_no_acepta_fecha_futura():
     assert "fecha_entrega" in response.data
 
 
-def test_post_masivo_retorna_solo_conteo_y_numeros_enviados():
+def test_post_masivo_retorna_conteo_enviados_y_omitidas():
     request = APIRequestFactory().post(
         "/api/avisos-previos/masivo/",
         {"fecha_corte": "2026-10-31"},
         format="json",
     )
     force_authenticate(request, user=_usuario())
-    resultado = {"enviados": 1, "numeros_obligacion": ["2259-1001"]}
+    resultado = {
+        "enviados": 1,
+        "numeros_obligacion": ["2259-1001"],
+        "omitidas": ["2259-1002"],
+    }
     with patch(
         "ciclo.views.cumplimiento.enviar_avisos_previos_masivos",
         return_value=resultado,
@@ -311,3 +356,50 @@ def test_post_masivo_retorna_solo_conteo_y_numeros_enviados():
         response = AvisosPreviosViewSet.as_view({"post": "masivo"})(request)
     assert response.status_code == 200
     assert response.data == resultado
+
+
+def test_get_parametros_aviso_previo_devuelve_plazo():
+    request = APIRequestFactory().get("/api/parametros/aviso-previo/")
+    force_authenticate(request, user=_usuario())
+    with patch("ciclo.views.cumplimiento.plazo_aviso", return_value=20):
+        response = ParametrosAvisoPrevioView.as_view()(request)
+    assert response.status_code == 200
+    assert response.data == {"plazo_aviso_previo": 20}
+
+
+def test_put_parametros_aviso_previo_guarda_y_devuelve_nuevo_valor():
+    request = APIRequestFactory().put(
+        "/api/parametros/aviso-previo/",
+        {"plazo_aviso_previo": 15},
+        format="json",
+    )
+    force_authenticate(request, user=usuario_con_rol("ADMINISTRADOR"))
+    with patch("ciclo.views.cumplimiento.guardar_plazo_aviso", return_value=15) as guardar:
+        response = ParametrosAvisoPrevioView.as_view()(request)
+    assert response.status_code == 200
+    assert response.data == {"plazo_aviso_previo": 15}
+    guardar.assert_called_once_with(15, usuario=request.user)
+
+
+def test_put_parametros_aviso_previo_rechaza_valor_fuera_de_rango():
+    for valor_invalido in [0, 91]:
+        request = APIRequestFactory().put(
+            "/api/parametros/aviso-previo/",
+            {"plazo_aviso_previo": valor_invalido},
+            format="json",
+        )
+        force_authenticate(request, user=usuario_con_rol("ADMINISTRADOR"))
+        response = ParametrosAvisoPrevioView.as_view()(request)
+        assert response.status_code == 400, f"esperaba 400 para valor={valor_invalido}"
+        assert "plazo_aviso_previo" in response.data
+
+
+def test_put_parametros_aviso_previo_requiere_administrador():
+    request = APIRequestFactory().put(
+        "/api/parametros/aviso-previo/",
+        {"plazo_aviso_previo": 15},
+        format="json",
+    )
+    force_authenticate(request, user=_usuario())
+    response = ParametrosAvisoPrevioView.as_view()(request)
+    assert response.status_code == 403
