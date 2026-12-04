@@ -187,7 +187,7 @@ def test_put_parametros_score_valida_que_los_pesos_sumen_cien():
 
 def test_simulacion_y_historial_tienen_rutas_de_lectura_compatibles():
     request = APIRequestFactory().post("/api/parametros/score/simular/", _ENTRADA, format="json")
-    force_authenticate(request, user=usuario_con_rol("ANALISTA_CARTERA"))
+    force_authenticate(request, user=usuario_con_rol("ADMINISTRADOR"))
     with patch(
         "parametros.views.score_servicios.simular_parametros_score",
         return_value={"alto_riesgo": 3, "alto_riesgo_actual": 2},
