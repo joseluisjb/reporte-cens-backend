@@ -991,6 +991,30 @@ requieren tablas de persistencia del score.
 
 **Rol requerido**: `ANALISTA_CARTERA`.
 
+#### GET /api/parametros/score/
+
+Devuelve los cuatro pesos, el umbral, si la parametrización sigue marcada `por_confirmar`, quién la
+actualizó por última vez y cuándo. Disponible para Analista y Administrador.
+
+#### PUT /api/parametros/score/
+
+Solo el Administrador. Cuerpo:
+`{ "pesos": { "veces_mora", "monto_promedio", "tendencia", "pagos_parciales" }, "umbral": 60 }`.
+Los pesos son enteros entre 0 y 100 y deben sumar 100; el umbral es un entero entre 1 y 100. La
+actualización de `NV_PARAMETRO_SCORE` y su fila en `NV_PARAMETRO_SCORE_HIST` se guardan en la misma
+transacción. La bitácora se registra después; si falla, queda en el log del servidor y no revierte
+el cambio.
+
+#### POST /api/parametros/score/simular/
+
+Acepta el mismo cuerpo que el `PUT` y calcula cuántos deudores quedarían en nivel `ALTO`, sin
+guardar los parámetros ni el resultado. Devuelve `{ alto_riesgo, alto_riesgo_actual }`.
+
+#### GET /api/parametros/score/historial/
+
+Devuelve un arreglo del cambio más reciente al más antiguo, con fecha, usuario, pesos, umbral y
+detalle. Los dos roles pueden consultarlo.
+
 ---
 
 ### Reportes complementarios (RF33, contrato 0.11, pantalla 17)

@@ -3504,6 +3504,81 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorDetail' }
 
+  /parametros/score/:
+    get:
+      tags: [Parámetros]
+      summary: Consultar los pesos y umbral del score (RF41)
+      operationId: obtenerParametrosScore
+      x-roles: [Analista de Cartera, Administrador]
+      responses:
+        '200':
+          description: Parámetros actuales.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ParametrosScore' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503': { description: No hay parámetros válidos configurados. }
+    put:
+      tags: [Parámetros]
+      summary: Actualizar pesos y umbral del score (RF41)
+      operationId: actualizarParametrosScore
+      x-roles: [Administrador]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ParametrosScoreEntrada' }
+      responses:
+        '200':
+          description: Parámetros guardados.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ParametrosScore' }
+        '400': { description: Los pesos o el umbral no son válidos. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503': { description: No se pudieron guardar los parámetros. }
+
+  /parametros/score/simular/:
+    post:
+      tags: [Parámetros]
+      summary: Simular el efecto de nuevos parámetros sin guardarlos (RF41)
+      operationId: simularParametrosScore
+      x-roles: [Analista de Cartera, Administrador]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ParametrosScoreEntrada' }
+      responses:
+        '200':
+          description: Conteo de deudores de alto riesgo con la propuesta y con los parámetros actuales.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SimulacionScore' }
+        '400': { description: Los pesos o el umbral no son válidos. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503': { description: No hay parámetros actuales válidos para comparar. }
+
+  /parametros/score/historial/:
+    get:
+      tags: [Parámetros]
+      summary: Consultar historial de cambios de score (RF41)
+      operationId: historialParametrosScore
+      x-roles: [Analista de Cartera, Administrador]
+      responses:
+        '200':
+          description: Historial del más reciente al más antiguo.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/ScoreHistorial' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
   /panel/resumen/:
     get:
       tags: [Panel]
@@ -3685,6 +3760,46 @@ components:
         monto_promedio_adeudado: { type: integer, minimum: 0, description: Saldo mensual promedio en pesos. }
         tendencia_cuotas: { type: integer, minimum: -3, maximum: 3 }
         pagos_parciales: { type: integer, minimum: 0, description: Meses con pago y mora restante. }
+    ParametrosScore:
+      allOf:
+        - $ref: '#/components/schemas/ParametrosScoreEntrada'
+        - type: object
+          required: [por_confirmar, actualizado_por, fecha_actualizacion]
+          properties:
+            por_confirmar: { type: boolean }
+            actualizado_por: { type: string, nullable: true }
+            fecha_actualizacion: { type: string, format: date-time, nullable: true }
+    ParametrosScoreEntrada:
+      type: object
+      required: [pesos, umbral]
+      properties:
+        pesos: { $ref: '#/components/schemas/PesosScore' }
+        umbral: { type: integer, minimum: 1, maximum: 100 }
+    PesosScore:
+      type: object
+      required: [veces_mora, monto_promedio, tendencia, pagos_parciales]
+      properties:
+        veces_mora: { type: integer, minimum: 0, maximum: 100 }
+        monto_promedio: { type: integer, minimum: 0, maximum: 100 }
+        tendencia: { type: integer, minimum: 0, maximum: 100 }
+        pagos_parciales: { type: integer, minimum: 0, maximum: 100 }
+      description: Los cuatro pesos deben sumar 100.
+    SimulacionScore:
+      type: object
+      required: [alto_riesgo, alto_riesgo_actual]
+      properties:
+        alto_riesgo: { type: integer, minimum: 0 }
+        alto_riesgo_actual: { type: integer, minimum: 0 }
+    ScoreHistorial:
+      type: object
+      required: [id, fecha, usuario, pesos, umbral, detalle]
+      properties:
+        id: { type: integer }
+        fecha: { type: string, format: date-time }
+        usuario: { type: string, nullable: true }
+        pesos: { $ref: '#/components/schemas/PesosScore' }
+        umbral: { type: integer }
+        detalle: { type: string }
 
     # ── Errores ──
     ErrorDetail:
