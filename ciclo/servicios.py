@@ -5,6 +5,7 @@ from decimal import Decimal, ROUND_HALF_UP
 from django.db import connection, transaction
 from django.utils import timezone
 
+from cartera import archivo_plano
 from cartera.archivo_plano import fecha_exigibilidad
 from config.bitacora import registrar_bitacora, tolerar_fallo_bitacora
 from config.estados_tu import nombre_estado
@@ -1400,25 +1401,54 @@ def listar_obligaciones(
 
 # ── RF32: archivos en que se incluyó una obligación ─────────────────────────
 
+def _numeros_en_archivo(contenido):
+    """Números de obligación de los registros tipo 2 de un archivo plano (bytes en cp1252)."""
+    campo = next(c for c in archivo_plano.REGISTRO_2 if c[1] == "numero_obligacion")
+    inicio, longitud = campo[2] - 1, campo[3]
+    texto = bytes(contenido or b"").decode(archivo_plano.CODIFICACION)
+    return {
+        linea[inicio:inicio + longitud].strip()
+        for linea in texto.splitlines()
+        if linea.startswith("2")
+    }
+
+
 def reportes_de_obligacion(obligacion_id):
-    """ReporteDeObligacion del contrato: archivos de los cortes en que está la obligación."""
+    """ReporteDeObligacion del contrato: archivos en que se incluyó la obligación.
+
+    Si el archivo tiene copia de respaldo (RF34), se mira si el número de la obligación está en sus
+    registros tipo 2: una obligación retenida por aviso previo o revisión jurídica estaba en el corte,
+    pero no en el archivo (OBS-E-14). Los archivos anteriores a RF34 no tienen copia y se siguen
+    tomando por el corte.
+    """
     with connection.cursor() as cursor:
         cursor.execute(
-            "SELECT 1 FROM NEXOVOLT.NV_OBLIGACION WHERE OBLIGACION_ID = %s", [obligacion_id]
+            "SELECT NUMERO_OBLIGACION_TU FROM NEXOVOLT.NV_OBLIGACION WHERE OBLIGACION_ID = %s",
+            [obligacion_id],
         )
-        if cursor.fetchone() is None:
+        obligacion = cursor.fetchone()
+        if obligacion is None:
             raise ObligacionNoEncontrada()
         cursor.execute(
             "SELECT a.ARCHIVO_ID, c.FECHA_CORTE, a.NOMBRE, a.FECHA_GENERACION, "
-            "NVL(a.APTO_ENVIO, 'N'), NVL(a.ENVIADO, 'N'), c.ESTADO "
+            "NVL(a.APTO_ENVIO, 'N'), NVL(a.ENVIADO, 'N'), c.ESTADO, r.CONTENIDO "
             "FROM NEXOVOLT.NV_ARCHIVO a "
             "JOIN NEXOVOLT.NV_CORTE c ON c.CORTE_ID = a.CORTE_ID "
+            "LEFT JOIN (SELECT ARCHIVO_ID, CONTENIDO, ROW_NUMBER() OVER "
+            "(PARTITION BY ARCHIVO_ID ORDER BY RESPALDO_ID DESC) rn "
+            "FROM NEXOVOLT.NV_RESPALDO_ARCHIVO) r ON r.ARCHIVO_ID = a.ARCHIVO_ID AND r.rn = 1 "
             "WHERE EXISTS (SELECT 1 FROM NEXOVOLT.NV_REPORTE_DETALLE rd "
             "WHERE rd.CORTE_ID = a.CORTE_ID AND rd.OBLIGACION_ID = %s) "
             "ORDER BY a.FECHA_GENERACION DESC, a.ARCHIVO_ID DESC",
             [obligacion_id],
         )
-        filas = cursor.fetchall()
+        filas = []
+        for fila in cursor.fetchall():
+            contenido = fila[7]
+            if hasattr(contenido, "read"):
+                contenido = contenido.read()
+            filas.append((*fila[:7], contenido))
+    numero = str(obligacion[0] or "").strip()
     return [
         {
             "archivo_id": int(f[0]),
@@ -1430,6 +1460,7 @@ def reportes_de_obligacion(obligacion_id):
             "estado_corte": f[6],
         }
         for f in filas
+        if f[7] is None or numero in _numeros_en_archivo(f[7])
     ]
 
 

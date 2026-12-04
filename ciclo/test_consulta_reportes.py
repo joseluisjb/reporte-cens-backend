@@ -207,8 +207,8 @@ def test_vista_cumplimiento_404_y_403():
 
 def test_reportes_de_obligacion_mapea_el_contrato():
     fila = (2, datetime(2026, 9, 30), "SSRXXXXXX20260930", datetime(2026, 10, 1, 9, 20), "S", "N",
-            "VALIDADO")
-    conn, cursor = _conexion(fetchone=[(1,)], fetchall=[[fila]])
+            "VALIDADO", None)
+    conn, cursor = _conexion(fetchone=[("2258-7731",)], fetchall=[[fila]])
     with patch("ciclo.servicios.connection", conn):
         resultado = servicios.reportes_de_obligacion(5)
     assert resultado == [{
@@ -217,6 +217,26 @@ def test_reportes_de_obligacion_mapea_el_contrato():
         "estado_corte": "VALIDADO",
     }]
     assert cursor.execute.call_args_list[1].args[1] == [5]
+
+
+def _archivo_con(*numeros):
+    """Contenido de un archivo plano con un registro tipo 1, uno tipo 2 por número y uno tipo 9."""
+    lineas = ["1" + "0" * 30] + ["2".ljust(88) + n.rjust(20) + "0" * 40 for n in numeros] + ["9" + "0" * 30]
+    return "\r\n".join(lineas).encode("cp1252")
+
+
+def test_reportes_de_obligacion_omite_el_archivo_que_la_retuvo():
+    """OBS-E-14: con copia de respaldo, solo cuentan los archivos que traen la obligación."""
+    base = (datetime(2026, 9, 30), "SSRXXXXXX20260930", datetime(2026, 10, 1, 9, 20), "S", "N", "VALIDADO")
+    filas = [
+        (3, *base, _archivo_con("2258-7730", "12258-7731")),  # retenida: otro número la contiene
+        (2, *base, _archivo_con("2258-7731")),
+        (1, *base, None),  # anterior a RF34: se toma por el corte
+    ]
+    conn, _ = _conexion(fetchone=[("2258-7731",)], fetchall=[filas])
+    with patch("ciclo.servicios.connection", conn):
+        resultado = servicios.reportes_de_obligacion(5)
+    assert [r["archivo_id"] for r in resultado] == [2, 1]
 
 
 def test_reportes_de_obligacion_inexistente():
