@@ -37,6 +37,13 @@ def ahora_bogota():
     return dj_tz.localtime(dj_tz.now())
 
 
+# Hora actual de Bogotá para columnas TIMESTAMP WITH TIME ZONE, calculada en Oracle. SYSTIMESTAMP solo
+# queda en UTC (la base está en +00:00) y timestamp_str lo mostraría 5 horas adelantado; un datetime de
+# Python sin zona se guarda con la zona de la sesión ("UTC", con nombre), que oracledb en modo thin no
+# puede leer (DPY-3022). Con el desfase numérico se leen bien. Colombia no tiene horario de verano.
+AHORA_BOGOTA_SQL = "SYSTIMESTAMP AT TIME ZONE '-05:00'"
+
+
 def ahora_para_bd():
     """Datetime naive local Bogotá — para columnas DATE de Oracle."""
     return ahora_bogota().replace(tzinfo=None)

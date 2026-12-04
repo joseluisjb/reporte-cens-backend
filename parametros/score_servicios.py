@@ -4,7 +4,7 @@ from decimal import Decimal, InvalidOperation
 from django.db import connection, transaction
 
 from config.bitacora import registrar_bitacora, tolerar_fallo_bitacora
-from config.formatos import timestamp_str
+from config.formatos import AHORA_BOGOTA_SQL, timestamp_str
 from ciclo import score, score_servicios
 from usuarios.models import Usuario
 
@@ -107,15 +107,16 @@ def guardar_parametros_score(datos, usuario):
                 "SET PESO_VECES_MORA = %s, PESO_MONTO_PROMEDIO = %s, "
                 "PESO_TENDENCIA = %s, PESO_PAGOS_PARCIALES = %s, UMBRAL = %s, "
                 "POR_CONFIRMAR = 'N', USUARIO_ID = %s, "
-                "FECHA_ACTUALIZACION = SYSTIMESTAMP "
+                "FECHA_ACTUALIZACION = " + AHORA_BOGOTA_SQL + " "
                 "WHERE PARAMETRO_SCORE_ID = 1",
                 valores + [datos["umbral"], usuario_id],
             )
             cursor.execute(
                 "INSERT INTO NEXOVOLT.NV_PARAMETRO_SCORE_HIST "
                 "(HISTORIAL_ID, USUARIO_ID, PESO_VECES_MORA, PESO_MONTO_PROMEDIO, "
-                "PESO_TENDENCIA, PESO_PAGOS_PARCIALES, UMBRAL, DETALLE) "
-                "VALUES (NEXOVOLT.SEQ_NV_PARAMETRO_SCORE_HIST.NEXTVAL, %s, %s, %s, %s, %s, %s, %s)",
+                "PESO_TENDENCIA, PESO_PAGOS_PARCIALES, UMBRAL, DETALLE, FECHA) "
+                "VALUES (NEXOVOLT.SEQ_NV_PARAMETRO_SCORE_HIST.NEXTVAL, %s, %s, %s, %s, %s, %s, %s, "
+                + AHORA_BOGOTA_SQL + ")",
                 [usuario_id, *valores, datos["umbral"], "Parámetros de score actualizados."],
             )
 

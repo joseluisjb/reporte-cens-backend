@@ -5,6 +5,7 @@ from django.db import connection, transaction, IntegrityError
 
 from config.bitacora import registrar_bitacora, tolerar_fallo_bitacora
 from config.formatos import (
+    AHORA_BOGOTA_SQL,
     ahora_para_bd, enmascarar_correo, enmascarar_identificacion, fecha_str, hoy_bogota, timestamp_str,
 )
 from usuarios.models import Usuario
@@ -1569,9 +1570,10 @@ def generar_archivo(corte_id, usuario=None):
                 "INSERT INTO NEXOVOLT.NV_RESPALDO_ARCHIVO "
                 "(RESPALDO_ID, ARCHIVO_ID, CORTE_ID, CONTENIDO, HASH_SHA256, TAMANO_BYTES, "
                 "OBLIGACIONES_FUENTE, PAGOS_FUENTE, FECHA_RESPALDO, USUARIO_ID) "
-                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                # FECHA_RESPALDO es TIMESTAMP WITH TIME ZONE: ver AHORA_BOGOTA_SQL.
+                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, " + AHORA_BOGOTA_SQL + ", %s)",
                 [respaldo_id, archivo_id, corte_id, _Blob(contenido), hash_sha256,
-                 len(contenido), obligaciones_fuente, pagos_fuente, ahora_para_bd(),
+                 len(contenido), obligaciones_fuente, pagos_fuente,
                  getattr(usuario, "pk", None)],
             )
     return listar_archivos(archivo_id=archivo_id)[0]
@@ -1629,8 +1631,10 @@ def verificar_respaldo(respaldo_id):
     integro = "S" if hash_actual == hash_original else "N"
     with connection.cursor() as cursor:
         cursor.execute(
-            "UPDATE NEXOVOLT.NV_RESPALDO_ARCHIVO SET VERIFICADO_EN = %s, INTEGRO = %s "
+            # VERIFICADO_EN es TIMESTAMP WITH TIME ZONE: ver AHORA_BOGOTA_SQL.
+            "UPDATE NEXOVOLT.NV_RESPALDO_ARCHIVO SET VERIFICADO_EN = " + AHORA_BOGOTA_SQL + ", "
+            "INTEGRO = %s "
             "WHERE RESPALDO_ID = %s",
-            [ahora_para_bd(), integro, respaldo_id],
+            [integro, respaldo_id],
         )
     return listar_respaldos(respaldo_id=respaldo_id)[0]
