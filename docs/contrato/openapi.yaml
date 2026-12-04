@@ -1,8 +1,8 @@
 openapi: 3.0.3
 
 info:
-  title: NexoVolt — API REST (Iteraciones 1 y 2)
-  version: 0.9.7-borrador
+  title: NexoVolt — API REST (Iteraciones 1, 2 y 3)
+  version: 0.12.0-borrador
   description: |
     Contrato entre el frontend (React) y el backend (Django REST Framework) de NexoVolt.
     Cubre la **Iteración 1**: HU-A (extracción, consolidación y trazabilidad) y HU-D (seguridad,
@@ -63,6 +63,25 @@ info:
     o de TransUnion llega marcado con `confirmado: false` o `por_confirmar: true`: nunca se inventa.
     En la Iteración 2 se paginan `/obligaciones/` y `/eliminaciones/`; los demás listados nuevos son
     arreglos planos.
+
+    La **versión 0.11** (02/12/2026) agrega la **Iteración 3** (HU-E: RF32–RF42 y el RF56 propuesto en
+    la guía, C-41) como **propuesta**, siguiendo los **mockups de la Iteración 3** (pantallas 16 a 23)
+    y las fichas del FP-15. Reemplaza a la 0.10, que seguía el documento de reparto (decisión 31 del
+    README). Rutas nuevas: consulta de una obligación (`/obligaciones/{id}/reportes/` y
+    `/cumplimiento/`, RF32), reportes complementarios en Excel o PDF (RF33), respaldos (RF34), aviso
+    previo al deudor con 20 días calendario y retención (RF36, RF37), revisión jurídica (C-41),
+    dashboard filtrable (RF38, RF39) y score de riesgo por deudor con ponderaciones y umbral
+    (RF40–RF42). `Archivo` suma `respaldo` y `n_retenidas`, `/panel/resumen/` tres conteos y las
+    validaciones del corte dos reglas de retención. Lo que depende de CENS o de la jurídica llega con
+    `por_confirmar: true` o se anota en la descripción: nunca se inventa.
+
+    La **versión 0.12** (04/12/2026) adopta las formas que implementó el backend (`dev` a3262f1) en el
+    aviso previo, la revisión jurídica, el dashboard, el score y sus parámetros (decisión 32 del README):
+    `GET /avisos-previos/` exige `fecha_corte` y devuelve una lista; `GET /revision-juridica/` devuelve
+    una lista; el dashboard trae los cortes como objetos, `estado` en `por_estado` y `nombre_deudor` en
+    el ranking; el score devuelve `{ total, resultados }` por deudor y las ponderaciones se llaman
+    `veces_mora`. Los resúmenes que antes traía la respuesta los calcula el frontend. Los respaldos
+    (RF34) siguen como propuesta: el backend todavía no los tiene.
 
     ## Reglas generales
 
@@ -167,6 +186,20 @@ tags:
     description: RF57 · Santiago · propuesta (0.9) · lectura Analista y Administrador, escritura Administrador
   - name: Panel
     description: RF6, RF19, RF23, RF24, RF57 · José Luis · propuesta (0.9) · solo Analista de Cartera
+  - name: Consulta de obligación
+    description: RF32 · Clara y Dilan · implementado (0.12) · pantalla 16 · solo Analista de Cartera
+  - name: Reportes complementarios
+    description: RF33 · Clara y Dilan · implementado (0.12) · pantalla 17 · solo Analista de Cartera
+  - name: Respaldos
+    description: RF34 · Clara y Dilan · propuesta (0.11) · pantalla 18 · solo Analista de Cartera
+  - name: Aviso previo
+    description: RF36, RF37 · Clara · implementado (0.12) · pantalla 19 · solo Analista de Cartera
+  - name: Revisión jurídica
+    description: RF56 propuesto (guía C-41) · Clara · implementado (0.12) · pantalla 23 · solo Analista de Cartera
+  - name: Dashboard
+    description: RF38, RF39 · Clara y Dilan · implementado (0.12) · pantalla 20 · solo Analista de Cartera
+  - name: Score de riesgo
+    description: RF40, RF41, RF42 · Clara y Santiago · implementado (0.12) · pantallas 21 y 22 · score Analista, parámetros Administrador
 
 security:
   - sessionCookie: []
@@ -1172,6 +1205,8 @@ paths:
         **0.9 (propuesta, RF20, RF54, RF57):** exige que el corte tenga un archivo generado
         (`POST /extracciones/{id}/archivo/`) y que el último sea **apto para envío**; si no, responde `409`.
         El archivo queda con `enviado: true` y su `fecha_envio`. Los roles no cambian.
+
+        **0.11 (RF34):** sin copia de respaldo del archivo no se registra el envío (`409`, `code: sin_respaldo`).
       operationId: extraccionesRegistrarEnvio
       x-roles: [Analista de Cartera, Administrador]
       parameters:
@@ -1237,6 +1272,9 @@ paths:
                 no_apto:
                   summary: Archivo no apto para envío (0.9)
                   value: { detail: 'El archivo no es apto para envío: faltan los datos de la entidad ante TransUnion.', code: archivo_no_apto }
+                sin_respaldo:
+                  summary: Archivo sin copia de respaldo (0.11, RF34)
+                  value: { detail: 'El archivo no tiene copia de respaldo: vuelve a generarlo.', code: sin_respaldo }
 
   # ───────────────────────── Historial (RF6, RF8) ─────────────────────────
   /historial/reportes/:
@@ -1596,7 +1634,7 @@ paths:
           schema: { type: integer, minimum: 0 }
         - name: q
           in: query
-          description: Busca por número de obligación o por nombre del titular (contiene, sin distinguir mayúsculas).
+          description: "Busca por número de obligación o por nombre del titular (contiene, sin distinguir mayúsculas). 0.11 (RF32): también por los últimos dígitos de la identificación del titular (se compara con el número real; la respuesta sigue enmascarada)."
           schema: { type: string, maxLength: 60 }
         - name: abierta
           in: query
@@ -1707,181 +1745,6 @@ paths:
                   - { numero_obligacion: 2267-3361, nombre_titular: Taller Mecánico Los Pinos }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
-
-  /avisos-previos/:
-    get:
-      tags: [Obligaciones]
-      summary: Consultar avisos previos del corte (RF36, RF37)
-      description: |
-        Obligaciones en mora del corte y su situación de aviso. Las financiaciones que ingresan
-        después del corte enviado anterior llevan `ingresa_en_corte: true`. Una obligación retenida
-        no bloquea la validación del corte; se excluye del archivo de ese corte.
-      operationId: avisosPreviosList
-      x-roles: [Analista de Cartera]
-      parameters:
-        - name: fecha_corte
-          in: query
-          required: true
-          schema: { type: string, format: date }
-      responses:
-        '200':
-          description: Obligaciones en mora y situación del aviso.
-          content:
-            application/json:
-              schema:
-                type: array
-                items: { $ref: '#/components/schemas/AvisoPrevioPanel' }
-        '400':
-          description: Fecha de corte ausente o inválida.
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/ErrorCampos' }
-        '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/Forbidden' }
-    post:
-      tags: [Obligaciones]
-      summary: Registrar o enviar un aviso previo (RF36, RF37)
-      description: |
-        CORREO y SMS se envían a través de Apps Script y quedan `ENVIADO`. CARTA se registra
-        manualmente con `fecha_entrega` (no futura) y queda `ENTREGADO`. El contacto se consulta
-        desde SAC en modo lectura y solo se devuelve enmascarado.
-      operationId: avisosPreviosCreate
-      x-roles: [Analista de Cartera]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/AvisoPrevioRequest' }
-      responses:
-        '201':
-          description: Aviso enviado o entregado y registrado.
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/AvisoPrevio' }
-        '400':
-          description: Medio o fecha de entrega inválidos.
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/ErrorCampos' }
-        '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/Forbidden' }
-        '404': { $ref: '#/components/responses/NotFound' }
-        '409':
-          description: La obligación no está en mora o ya tiene un aviso vigente.
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/ErrorDetail' }
-        '422':
-          description: El titular no tiene contacto registrado para el medio solicitado.
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/ErrorDetail' }
-              example: { detail: 'La obligación no tiene un contacto válido para SMS.', code: sin_contacto }
-        '502':
-          description: Apps Script no está disponible o no confirmó el envío.
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/ErrorDetail' }
-              example: { detail: 'No fue posible enviar la notificación. Intenta de nuevo.', code: servicio_notificaciones }
-
-  /avisos-previos/masivo/:
-    post:
-      tags: [Obligaciones]
-      summary: Enviar avisos previos por correo en lote (RF36, RF37)
-      description: Envía solo a las obligaciones `SIN_AVISO` del corte indicado.
-      operationId: avisosPreviosMasivo
-      x-roles: [Analista de Cartera]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [fecha_corte]
-              properties:
-                fecha_corte: { type: string, format: date }
-      responses:
-        '200':
-          description: Resultado del envío masivo.
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/AvisosMasivosResultado' }
-              example: { enviados: 2, numeros_obligacion: [2258-7731, 2259-1092] }
-        '400':
-          description: Fecha de corte inválida.
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/ErrorCampos' }
-        '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/Forbidden' }
-        '422':
-          description: Falta el correo de un titular.
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/ErrorDetail' }
-              example: { detail: 'La obligación no tiene un contacto válido para CORREO.', code: sin_contacto }
-        '502':
-          description: Apps Script no está disponible o no confirmó el envío.
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/ErrorDetail' }
-              example: { detail: 'No fue posible enviar la notificación. Intenta de nuevo.', code: servicio_notificaciones }
-
-  /revision-juridica/:
-    get:
-      tags: [Obligaciones]
-      summary: Consultar obligaciones para revisión jurídica (RF56, C-41)
-      description: Lista las obligaciones del último corte con una alerta jurídica vigente.
-      operationId: revisionJuridicaList
-      x-roles: [Analista de Cartera]
-      responses:
-        '200':
-          description: Obligaciones que requieren revisión jurídica.
-          content:
-            application/json:
-              schema:
-                type: array
-                items: { $ref: '#/components/schemas/RevisionJuridica' }
-        '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/Forbidden' }
-
-  /revision-juridica/{numero_obligacion}/:
-    put:
-      tags: [Obligaciones]
-      summary: Registrar un concepto jurídico (RF56, C-41)
-      description: |
-        Agrega un concepto al historial de la obligación. REPORTAR levanta la retención jurídica;
-        NO_REPORTAR la conserva. La retención por aviso previo se evalúa independientemente.
-      operationId: revisionJuridicaUpdate
-      x-roles: [Analista de Cartera]
-      parameters:
-        - name: numero_obligacion
-          in: path
-          required: true
-          schema: { $ref: '#/components/schemas/NumeroObligacion' }
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/ConceptoJuridicoRequest' }
-      responses:
-        '200':
-          description: Concepto registrado y retención recalculada.
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/RevisionJuridica' }
-        '400':
-          description: Decisión, referencia o fecha inválida.
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/ErrorCampos' }
-        '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/Forbidden' }
-        '404':
-          description: No hay una revisión jurídica vigente para esa obligación.
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/ErrorDetail' }
 
   /obligaciones/{id}/:
     get:
@@ -2531,6 +2394,11 @@ paths:
         cambia el corte (solo consulta): `POST /extracciones/{id}/validar/` aplica las mismas reglas
         y pasa el corte a `VALIDADO`. `puede_generar` es `false` mientras haya alguna correctiva.
         *Propuesta.*
+
+        **0.11 (RF36, C-41):** dos reglas de nivel `advertencia` listan las obligaciones en mora que se
+        **retienen** del archivo de ese corte: `RETENCION_AVISO_PREVIO` (sin aviso a tiempo, ver
+        `GET /avisos-previos/`) y `RETENCION_REVISION_JURIDICA` (alerta jurídica sin concepto que autorice
+        reportar). Con ninguna retenida salen en `ok`.
       operationId: extraccionesValidaciones
       x-roles: [Analista de Cartera, Administrador]
       parameters:
@@ -2607,6 +2475,10 @@ paths:
         (RF51). El nombre es `SSR` + tipo de entidad + código de entidad + fecha de corte. Si la
         entidad lleva marcador (RF57), el archivo **se genera** pero sale con `apto_envio: false`.
         Generar otra vez el archivo de un corte crea una versión nueva. *Propuesta.*
+
+        **0.11:** no incluye las obligaciones **retenidas** por aviso previo o revisión jurídica
+        (`n_retenidas`, RF36, C-41). Al generarlo guarda una **copia de respaldo** del archivo y de la
+        información fuente (`respaldo`, RF34); si no se puede guardar, no se genera (`500`).
       operationId: extraccionesArchivo
       x-roles: [Analista de Cartera, Administrador]
       parameters:
@@ -3644,116 +3516,485 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
 
   # ───────────────────────── Panel principal (pantalla 4) ─────────────────────────
-  /score/:
+  /panel/resumen/:
     get:
-      tags: [Score]
-      summary: Consultar score de riesgo por deudor (RF40, contrato 0.11)
+      tags: [Panel]
+      summary: Tarjetas de HU-B y HU-C del panel del Analista (RF6, RF19, RF23, RF24, RF57)
       description: |
-        Calcula el score con hasta 12 meses de cortes enviados y los pesos de
-        `NV_PARAMETRO_SCORE`. No persiste los resultados. El listado se ordena de mayor a menor
-        score; las identificaciones se devuelven enmascaradas.
-      operationId: scoreCartera
+        Lo que muestra el panel del Analista: distribución de la cartera por estado, último archivo
+        para TransUnion, reclamos abiertos, novedades pendientes, obligaciones abiertas con 2 o más
+        cuotas en mora y si la entidad lleva marcador. El Administrador no ve estas tarjetas (y
+        recibe `403`). *Propuesta.*
+      operationId: panelResumen
       x-roles: [Analista de Cartera]
-      parameters:
-        - name: nivel
-          in: query
-          required: false
-          schema: { type: string, enum: [ALTO, MEDIO, BAJO] }
-          description: Filtra los deudores por nivel de riesgo.
       responses:
         '200':
-          description: Score calculado para cada deudor.
+          description: Resumen del panel.
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ScoreCartera' }
+              schema: { $ref: '#/components/schemas/PanelResumen' }
+              example:
+                fecha_ultimo_ciclo: '2026-09-30'
+                total_obligaciones: 12
+                distribucion:
+                  - { estado_tu: '01', cantidad: 7 }
+                  - { estado_tu: '03', cantidad: 1 }
+                  - { estado_tu: '06', cantidad: 1 }
+                  - { estado_tu: '02', cantidad: 2 }
+                  - { estado_tu: '07', cantidad: 1 }
+                ultimo_archivo:
+                  id: 2
+                  corte_id: 2
+                  fecha_corte: '2026-09-30'
+                  nombre: SSRXXXXXX20260930
+                  tipo_reporte: '01'
+                  fecha_generacion: '2026-10-01T09:20:00-05:00'
+                  generado_por: Juan Pérez
+                  n_registros: 11
+                  total_registros: 13
+                  n_excluidas: 1
+                  saldo_total: 21863586
+                  longitud_registro_tipo2: 930
+                  apto_envio: false
+                  motivo_no_apto: 'La entidad tiene datos con relleno (XXX): TransUnion lo rechazaría.'
+                  enviado: false
+                  fecha_envio: null
+                  estado_corte: VALIDADO
+                  tiene_resultados: false
+                en_reclamo: 2
+                novedades_pendientes: 2
+                con_dos_o_mas_cuotas: 5
+                entidad_con_marcador: true
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  # ═════════════════════════ Iteración 3 · HU-E (contrato 0.11, propuesta) ═════════════════════════
+  # Sigue los mockups de la Iteración 3 (pantallas 16 a 23) y las fichas del FP-15; las reglas legales, la
+  # guía docs/CAMBIOS_GUIA_TU.md (C-39 aviso previo de 20 días calendario, C-41 revisión jurídica). El backend
+  # todavía no tiene ninguna de estas rutas: el frontend las usa contra mocks. Ver decisiones 29 a 31 del README.
+
+  # ───────────────────────── Consulta de Obligación (RF32, pantalla 16) ─────────────────────────
+  /obligaciones/{id}/reportes/:
+    get:
+      tags: [Consulta de obligación]
+      summary: Archivos para TransUnion en que se incluyó la obligación (RF32)
+      description: Del más reciente al más antiguo. Arreglo plano; vacío si nunca se ha incluido. *Propuesta.*
+      operationId: obligacionesReportes
+      x-roles: [Analista de Cartera]
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Archivos en que se incluyó.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/ReporteDeObligacion' }
+              example:
+                - { archivo_id: 2, fecha_corte: '2026-09-30', nombre: SSRXXXXXX20260930, fecha_generacion: '2026-10-01T09:20:00-05:00', apto_envio: false, enviado: false, estado_corte: VALIDADO }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /obligaciones/{id}/cumplimiento/:
+    get:
+      tags: [Consulta de obligación]
+      summary: Aviso previo, revisión jurídica y retención de una obligación (RF32, RF36, RF37, RF56)
+      description: |
+        Lo que necesita la consulta de una obligación para saber si puede reportarse en negativo en el
+        último corte: la situación del aviso previo, todos los avisos enviados (fecha, medio y contacto
+        enmascarado, RF37), la alerta jurídica si la tiene y el motivo de la retención. *Propuesta.*
+      operationId: obligacionesCumplimiento
+      x-roles: [Analista de Cartera]
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Situación de cumplimiento.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CumplimientoObligacion' }
+              example:
+                fecha_corte: '2026-09-30'
+                en_mora: true
+                situacion_aviso: A_TIEMPO
+                puede_reportar_desde: '2026-09-30'
+                alerta_juridica: null
+                concepto_juridico: null
+                retencion: null
+                avisos:
+                  - { id: 2, obligacion_id: 2, numero_obligacion: 2258-7731, fecha: '2026-08-15', medio: CORREO, contacto: 'm•••••@example.com', estado: ENTREGADO, enviado_por: null }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  # ───────────────────────── Reportes Complementarios (RF33, pantalla 17) ─────────────────────────
+  /reportes-complementarios/tipos/:
+    get:
+      tags: [Reportes complementarios]
+      summary: Tipos de reporte disponibles y sus filas para un corte (RF33)
+      description: Los seis reportes de consulta de la pantalla 17, con cuántas filas tendría cada uno en el corte pedido (por defecto, el último). *Propuesta.*
+      operationId: reportesComplementariosTipos
+      x-roles: [Analista de Cartera]
+      parameters:
+        - name: corte_id
+          in: query
+          schema: { type: integer }
+      responses:
+        '200':
+          description: Tipos con su conteo.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [corte_id, fecha_corte, cortes, tipos]
+                properties:
+                  corte_id: { type: integer }
+                  fecha_corte: { type: string, format: date }
+                  cortes:
+                    type: array
+                    description: Cortes que se pueden elegir, del más reciente al más antiguo.
+                    items:
+                      type: object
+                      required: [corte_id, fecha_corte]
+                      properties:
+                        corte_id: { type: integer }
+                        fecha_corte: { type: string, format: date }
+                  tipos: { type: array, items: { $ref: '#/components/schemas/TipoReporteDisponible' } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404':
+          description: El corte no existe.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorDetail' }
+              example: { detail: 'Corte no encontrado.' }
+
+  /reportes-complementarios/:
+    get:
+      tags: [Reportes complementarios]
+      summary: Reportes complementarios generados (RF33)
+      description: Del más reciente al más antiguo. Incluye las exportaciones del histórico de una obligación (pantalla 16). Arreglo plano. *Propuesta.*
+      operationId: reportesComplementariosList
+      x-roles: [Analista de Cartera]
+      responses:
+        '200':
+          description: Reportes generados.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/ReporteComplementario' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Reportes complementarios]
+      summary: Generar un reporte complementario en Excel o PDF (RF33)
+      description: |
+        Genera el reporte y lo deja registrado (y en la auditoría como `exportacion`). El archivo se baja
+        con `GET /reportes-complementarios/{id}/descarga/`. `HISTORICO_OBLIGACION` exige `obligacion_id`
+        y no usa `corte_id`; los demás usan `corte_id` (por defecto, el último corte). La identificación
+        de los titulares va enmascarada. *Propuesta.*
+      operationId: reportesComplementariosCreate
+      x-roles: [Analista de Cartera]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReporteComplementarioRequest' }
+            example: { tipo: RESUMEN_CARTERA, corte_id: 2, formato: XLSX }
+      responses:
+        '201':
+          description: Reporte generado.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReporteComplementario' }
+              example: { id: 3, tipo: RESUMEN_CARTERA, nombre: Resumen de cartera, corte_id: 2, fecha_corte: '2026-09-30', obligacion_id: null, formato: XLSX, filas: 5, generado_por: Juan Pérez, fecha_generacion: '2026-12-02T10:15:00-05:00' }
         '400':
-          description: Nivel no válido.
+          description: Tipo, formato o corte inválidos (por campo).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorCampos' }
+              example: { formato: ['Elige Excel o PDF.'] }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404':
+          description: El corte o la obligación no existen.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorDetail' }
+              example: { detail: 'Corte no encontrado.' }
+
+  /reportes-complementarios/{id}/descarga/:
+    get:
+      tags: [Reportes complementarios]
+      summary: Descargar un reporte complementario (RF33)
+      description: El archivo; el nombre sale en `Content-Disposition`. *Propuesta.*
+      operationId: reportesComplementariosDescarga
+      x-roles: [Analista de Cartera]
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: El archivo del reporte.
+          headers:
+            Content-Disposition:
+              schema: { type: string, example: 'attachment; filename="resumen_cartera_20260930.xlsx"' }
+          content:
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema: { type: string, format: binary }
+            application/pdf:
+              schema: { type: string, format: binary }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  # ───────────────────────── Respaldos (RF34, pantalla 18) ─────────────────────────
+  /respaldos/:
+    get:
+      tags: [Respaldos]
+      summary: Copias de respaldo de los archivos generados (RF34)
+      description: |
+        Cada vez que se genera un archivo para TransUnion se guarda una copia del archivo plano y de la
+        información fuente del corte (obligaciones, pagos y parámetros), con su huella SHA-256. Sin esa
+        copia no se puede registrar el envío (`409` en `registrar-envio`). Del más reciente al más
+        antiguo. El tiempo de conservación está por definir con CENS. *Propuesta.*
+      operationId: respaldosList
+      x-roles: [Analista de Cartera]
+      responses:
+        '200':
+          description: Respaldos guardados.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Respaldo' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /respaldos/{id}/verificar/:
+    post:
+      tags: [Respaldos]
+      summary: Verificar la integridad de un respaldo (RF34)
+      description: Vuelve a calcular la huella de la copia guardada y la compara con la registrada. Sin cuerpo. Queda en la auditoría. *Propuesta.*
+      operationId: respaldosVerificar
+      x-roles: [Analista de Cartera]
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Resultado de la verificación (`integro`).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Respaldo' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /respaldos/{id}/descarga/:
+    get:
+      tags: [Respaldos]
+      summary: Descargar la copia del archivo plano (RF34)
+      description: La copia byte a byte del archivo que se generó (Windows-1252). La huella sale también en `X-Hash-SHA256`. *Propuesta.*
+      operationId: respaldosDescarga
+      x-roles: [Analista de Cartera]
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: La copia.
+          headers:
+            Content-Disposition:
+              schema: { type: string, example: 'attachment; filename="SSRXXXXXX20260930.txt"' }
+            X-Hash-SHA256:
+              schema: { type: string, pattern: '^[0-9a-f]{64}$' }
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  # ───────────────────────── Aviso previo al deudor (RF36, RF37, pantalla 19) ─────────────────────────
+  /avisos-previos/:
+    get:
+      tags: [Aviso previo]
+      summary: Consultar avisos previos del corte (RF36, RF37)
+      description: |
+        Obligaciones en mora del corte y su situación de aviso. Las financiaciones que ingresan
+        después del corte enviado anterior llevan `ingresa_en_corte: true`. Una obligación retenida
+        no bloquea la validación del corte; se excluye del archivo de ese corte.
+      operationId: avisosPreviosList
+      x-roles: [Analista de Cartera]
+      parameters:
+        - name: fecha_corte
+          in: query
+          required: true
+          schema: { type: string, format: date }
+      responses:
+        '200':
+          description: Obligaciones en mora y situación del aviso.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/AvisoPrevioPanel' }
+        '400':
+          description: Fecha de corte ausente o inválida.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorCampos' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
-        '503':
-          description: No hay parámetros válidos para calcular el score.
+    post:
+      tags: [Aviso previo]
+      summary: Registrar o enviar un aviso previo (RF36, RF37)
+      description: |
+        CORREO y SMS se envían a través de Apps Script y quedan `ENVIADO`. CARTA se registra
+        manualmente con `fecha_entrega` (no futura) y queda `ENTREGADO`. El contacto se consulta
+        desde SAC en modo lectura y solo se devuelve enmascarado.
+      operationId: avisosPreviosCreate
+      x-roles: [Analista de Cartera]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AvisoPrevioRequest' }
+      responses:
+        '201':
+          description: Aviso enviado o entregado y registrado.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AvisoPrevio' }
+        '400':
+          description: Medio o fecha de entrega inválidos.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorCampos' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: La obligación no está en mora o ya tiene un aviso vigente.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorDetail' }
-
-  /parametros/score/:
-    get:
-      tags: [Parámetros]
-      summary: Consultar los pesos y umbral del score (RF41)
-      operationId: obtenerParametrosScore
-      x-roles: [Analista de Cartera, Administrador]
-      responses:
-        '200':
-          description: Parámetros actuales.
+        '422':
+          description: El titular no tiene contacto registrado para el medio solicitado.
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ParametrosScore' }
-        '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/Forbidden' }
-        '503': { description: No hay parámetros válidos configurados. }
-    put:
-      tags: [Parámetros]
-      summary: Actualizar pesos y umbral del score (RF41)
-      operationId: actualizarParametrosScore
-      x-roles: [Administrador]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/ParametrosScoreEntrada' }
-      responses:
-        '200':
-          description: Parámetros guardados.
+              schema: { $ref: '#/components/schemas/ErrorDetail' }
+              example: { detail: 'La obligación no tiene un contacto válido para SMS.', code: sin_contacto }
+        '502':
+          description: Apps Script no está disponible o no confirmó el envío.
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ParametrosScore' }
-        '400': { description: Los pesos o el umbral no son válidos. }
-        '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/Forbidden' }
-        '503': { description: No se pudieron guardar los parámetros. }
+              schema: { $ref: '#/components/schemas/ErrorDetail' }
+              example: { detail: 'No fue posible enviar la notificación. Intenta de nuevo.', code: servicio_notificaciones }
 
-  /parametros/score/simular/:
+  /avisos-previos/masivo/:
     post:
-      tags: [Parámetros]
-      summary: Simular el efecto de nuevos parámetros sin guardarlos (RF41)
-      operationId: simularParametrosScore
-      x-roles: [Administrador]
+      tags: [Aviso previo]
+      summary: Enviar avisos previos por correo en lote (RF36, RF37)
+      description: Envía solo a las obligaciones `SIN_AVISO` del corte indicado.
+      operationId: avisosPreviosMasivo
+      x-roles: [Analista de Cartera]
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/ParametrosScoreEntrada' }
+            schema:
+              type: object
+              required: [fecha_corte]
+              properties:
+                fecha_corte: { type: string, format: date }
       responses:
         '200':
-          description: Conteo de deudores de alto riesgo con la propuesta y con los parámetros actuales.
+          description: Resultado del envío masivo.
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/SimulacionScore' }
-        '400': { description: Los pesos o el umbral no son válidos. }
+              schema: { $ref: '#/components/schemas/AvisosMasivosResultado' }
+              example: { enviados: 2, numeros_obligacion: [2258-7731, 2259-1092] }
+        '400':
+          description: Fecha de corte inválida.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorCampos' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
-        '503': { description: No hay parámetros actuales válidos para comparar. }
+        '422':
+          description: Falta el correo de un titular.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorDetail' }
+              example: { detail: 'La obligación no tiene un contacto válido para CORREO.', code: sin_contacto }
+        '502':
+          description: Apps Script no está disponible o no confirmó el envío.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorDetail' }
+              example: { detail: 'No fue posible enviar la notificación. Intenta de nuevo.', code: servicio_notificaciones }
 
-  /parametros/score/historial/:
+  /revision-juridica/:
     get:
-      tags: [Parámetros]
-      summary: Consultar historial de cambios de score (RF41)
-      operationId: historialParametrosScore
-      x-roles: [Administrador]
+      tags: [Revisión jurídica]
+      summary: Consultar obligaciones para revisión jurídica (RF56, C-41)
+      description: Lista las obligaciones del último corte con una alerta jurídica vigente.
+      operationId: revisionJuridicaList
+      x-roles: [Analista de Cartera]
       responses:
         '200':
-          description: Historial del más reciente al más antiguo.
+          description: Obligaciones que requieren revisión jurídica.
           content:
             application/json:
               schema:
                 type: array
-                items: { $ref: '#/components/schemas/ScoreHistorial' }
+                items: { $ref: '#/components/schemas/RevisionJuridica' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /revision-juridica/{numero_obligacion}/:
+    put:
+      tags: [Revisión jurídica]
+      summary: Registrar un concepto jurídico (RF56, C-41)
+      description: |
+        Agrega un concepto al historial de la obligación. REPORTAR levanta la retención jurídica;
+        NO_REPORTAR la conserva. La retención por aviso previo se evalúa independientemente.
+      operationId: revisionJuridicaUpdate
+      x-roles: [Analista de Cartera]
+      parameters:
+        - name: numero_obligacion
+          in: path
+          required: true
+          schema: { $ref: '#/components/schemas/NumeroObligacion' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ConceptoJuridicoRequest' }
+      responses:
+        '200':
+          description: Concepto registrado y retención recalculada.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RevisionJuridica' }
+        '400':
+          description: Decisión, referencia o fecha inválida.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorCampos' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404':
+          description: No hay una revisión jurídica vigente para esa obligación.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorDetail' }
+
   /dashboard/:
     get:
-      tags: [Panel]
+      tags: [Dashboard]
       summary: Consultar indicadores y evolución de cartera (RF38)
       description: |
         Consolida indicadores, cortes, distribución por estado y edad de mora, evolución y un
@@ -3798,67 +4039,133 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
 
-  /panel/resumen/:
+  /score/:
     get:
-      tags: [Panel]
-      summary: Tarjetas de HU-B y HU-C del panel del Analista (RF6, RF19, RF23, RF24, RF57)
+      tags: [Score de riesgo]
+      summary: Consultar score de riesgo por deudor (RF40, contrato 0.11)
       description: |
-        Lo que muestra el panel del Analista: distribución de la cartera por estado, último archivo
-        para TransUnion, reclamos abiertos, novedades pendientes, obligaciones abiertas con 2 o más
-        cuotas en mora, avisos que no cumplen el plazo, próximo corte, deudores de alto riesgo y
-        obligaciones pendientes de revisión jurídica. El Administrador no ve estas tarjetas (y
-        recibe `403`).
-      operationId: panelResumen
+        Calcula el score con hasta 12 meses de cortes enviados y los pesos de
+        `NV_PARAMETRO_SCORE`. No persiste los resultados. El listado se ordena de mayor a menor
+        score; las identificaciones se devuelven enmascaradas.
+      operationId: scoreCartera
       x-roles: [Analista de Cartera]
+      parameters:
+        - name: nivel
+          in: query
+          required: false
+          schema: { type: string, enum: [ALTO, MEDIO, BAJO] }
+          description: Filtra los deudores por nivel de riesgo.
       responses:
         '200':
-          description: Resumen del panel.
+          description: Score calculado para cada deudor.
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/PanelResumen' }
-              example:
-                fecha_ultimo_ciclo: '2026-09-30'
-                total_obligaciones: 12
-                distribucion:
-                  - { estado_tu: '01', cantidad: 7 }
-                  - { estado_tu: '03', cantidad: 1 }
-                  - { estado_tu: '06', cantidad: 1 }
-                  - { estado_tu: '02', cantidad: 2 }
-                  - { estado_tu: '07', cantidad: 1 }
-                ultimo_archivo:
-                  id: 2
-                  corte_id: 2
-                  fecha_corte: '2026-09-30'
-                  nombre: SSRXXXXXX20260930
-                  tipo_reporte: '01'
-                  fecha_generacion: '2026-10-01T09:20:00-05:00'
-                  generado_por: Juan Pérez
-                  n_registros: 11
-                  total_registros: 13
-                  n_excluidas: 1
-                  saldo_total: 21863586
-                  longitud_registro_tipo2: 930
-                  apto_envio: false
-                  motivo_no_apto: 'La entidad tiene datos con relleno (XXX): TransUnion lo rechazaría.'
-                  enviado: false
-                  fecha_envio: null
-                  estado_corte: VALIDADO
-                  tiene_resultados: false
-                en_reclamo: 2
-                novedades_pendientes: 2
-                con_dos_o_mas_cuotas: 5
-                entidad_con_marcador: true
-                avisos_pendientes: 1
-                proximo_corte: '2026-10-31'
-                deudores_alto_riesgo: 0
-                revision_juridica_pendiente: 2
+              schema: { $ref: '#/components/schemas/ScoreCartera' }
+        '400':
+          description: Nivel no válido.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorCampos' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '503':
-          description: No hay parámetros válidos para calcular el score de riesgo.
+          description: No hay parámetros válidos para calcular el score.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorDetail' }
+
+  /parametros/score/:
+    get:
+      tags: [Score de riesgo]
+      summary: Consultar los pesos y umbral del score (RF41)
+      operationId: obtenerParametrosScore
+      x-roles: [Analista de Cartera, Administrador]
+      responses:
+        '200':
+          description: Parámetros actuales.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ParametrosScore' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '503':
+          description: 'No hay parámetros válidos configurados.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorDetail' }
+    put:
+      tags: [Score de riesgo]
+      summary: Actualizar pesos y umbral del score (RF41)
+      operationId: actualizarParametrosScore
+      x-roles: [Administrador]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ParametrosScoreEntrada' }
+      responses:
+        '200':
+          description: Parámetros guardados.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ParametrosScore' }
+        '400':
+          description: 'Los pesos o el umbral no son válidos. Los errores de los pesos llegan anidados bajo `pesos` (también `pesos.non_field_errors` si no suman 100).'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErroresParametrosScore' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503':
+          description: 'No se pudieron guardar los parámetros.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorDetail' }
+
+  /parametros/score/simular/:
+    post:
+      tags: [Score de riesgo]
+      summary: Simular el efecto de nuevos parámetros sin guardarlos (RF41)
+      operationId: simularParametrosScore
+      x-roles: [Administrador]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ParametrosScoreEntrada' }
+      responses:
+        '200':
+          description: Conteo de deudores de alto riesgo con la propuesta y con los parámetros actuales.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SimulacionScore' }
+        '400':
+          description: 'Los pesos o el umbral no son válidos. Los errores de los pesos llegan anidados bajo `pesos` (también `pesos.non_field_errors` si no suman 100).'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErroresParametrosScore' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503':
+          description: 'No hay parámetros actuales válidos para comparar.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorDetail' }
+
+  /parametros/score/historial/:
+    get:
+      tags: [Score de riesgo]
+      summary: Consultar historial de cambios de score (RF41)
+      operationId: historialParametrosScore
+      x-roles: [Administrador]
+      responses:
+        '200':
+          description: Historial del más reciente al más antiguo.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/ScoreHistorial' }
 
 components:
   securitySchemes:
@@ -3961,75 +4268,6 @@ components:
               value: { detail: 'El archivo Detalle_Inco_CSR_001_123_Correctivas_20260831.txt no tiene la estructura esperada (línea 3: no trae el registro tipo 2 con el código, la descripción y el tipo de la inconsistencia).', code: estructura_invalida }
 
   schemas:
-    ScoreCartera:
-      type: object
-      required: [fecha_corte, nivel, umbral, total, resultados]
-      properties:
-        fecha_corte: { type: string, format: date, nullable: true }
-        nivel: { type: string, enum: [ALTO, MEDIO, BAJO], nullable: true }
-        umbral: { type: integer, minimum: 1, maximum: 100 }
-        total: { type: integer, minimum: 0 }
-        resultados:
-          type: array
-          items: { $ref: '#/components/schemas/ScoreDeudor' }
-    ScoreDeudor:
-      type: object
-      required: [nombre_deudor, numero_identificacion, score, nivel, variables]
-      properties:
-        nombre_deudor: { type: string }
-        numero_identificacion: { type: string, description: Identificación enmascarada. }
-        score: { type: number, minimum: 0, maximum: 100 }
-        nivel: { type: string, enum: [ALTO, MEDIO, BAJO] }
-        variables: { $ref: '#/components/schemas/VariablesScore' }
-    VariablesScore:
-      type: object
-      required: [veces_en_mora, monto_promedio_adeudado, tendencia_cuotas, pagos_parciales]
-      properties:
-        veces_en_mora: { type: integer, minimum: 0, description: Meses con mora en los últimos 12 meses. }
-        monto_promedio_adeudado: { type: integer, minimum: 0, description: Saldo mensual promedio en pesos. }
-        tendencia_cuotas: { type: integer, minimum: -3, maximum: 3 }
-        pagos_parciales: { type: integer, minimum: 0, description: Meses con pago y mora restante. }
-    ParametrosScore:
-      allOf:
-        - $ref: '#/components/schemas/ParametrosScoreEntrada'
-        - type: object
-          required: [por_confirmar, actualizado_por, fecha_actualizacion]
-          properties:
-            por_confirmar: { type: boolean }
-            actualizado_por: { type: string, nullable: true }
-            fecha_actualizacion: { type: string, format: date-time, nullable: true }
-    ParametrosScoreEntrada:
-      type: object
-      required: [pesos, umbral]
-      properties:
-        pesos: { $ref: '#/components/schemas/PesosScore' }
-        umbral: { type: integer, minimum: 1, maximum: 100 }
-    PesosScore:
-      type: object
-      required: [veces_mora, monto_promedio, tendencia, pagos_parciales]
-      properties:
-        veces_mora: { type: integer, minimum: 0, maximum: 100 }
-        monto_promedio: { type: integer, minimum: 0, maximum: 100 }
-        tendencia: { type: integer, minimum: 0, maximum: 100 }
-        pagos_parciales: { type: integer, minimum: 0, maximum: 100 }
-      description: Los cuatro pesos deben sumar 100.
-    SimulacionScore:
-      type: object
-      required: [alto_riesgo, alto_riesgo_actual]
-      properties:
-        alto_riesgo: { type: integer, minimum: 0 }
-        alto_riesgo_actual: { type: integer, minimum: 0 }
-    ScoreHistorial:
-      type: object
-      required: [id, fecha, usuario, pesos, umbral, detalle]
-      properties:
-        id: { type: integer }
-        fecha: { type: string, format: date-time }
-        usuario: { type: string, nullable: true }
-        pesos: { $ref: '#/components/schemas/PesosScore' }
-        umbral: { type: integer }
-        detalle: { type: string }
-
     # ── Errores ──
     ErrorDetail:
       type: object
@@ -4037,6 +4275,18 @@ components:
       properties:
         detail: { type: string, description: Mensaje en español para mostrar al usuario. }
         code: { type: string, description: Identificador estable del error (opcional). }
+    ErroresParametrosScore:
+      type: object
+      description: Errores de `PUT /parametros/score/` y de la simulación. Los de las ponderaciones van anidados bajo `pesos`.
+      properties:
+        pesos:
+          type: object
+          additionalProperties:
+            type: array
+            items: { type: string }
+        umbral:
+          type: array
+          items: { type: string }
     ErrorCampos:
       type: object
       description: Un arreglo de mensajes por cada campo con error.
@@ -4677,74 +4927,6 @@ components:
         cantidad: { type: integer, minimum: 0 }
 
     # ── Obligaciones (pantalla 9) ──
-    AvisoPrevioRequest:
-      type: object
-      required: [numero_obligacion, medio]
-      properties:
-        numero_obligacion: { $ref: '#/components/schemas/NumeroObligacion' }
-        medio: { type: string, enum: [CORREO, SMS, CARTA] }
-        fecha_entrega: { type: string, format: date, description: Obligatoria solo para CARTA; no puede ser futura. }
-    AvisoPrevio:
-      type: object
-      required: [id, obligacion_id, numero_obligacion, fecha, medio, contacto, estado]
-      properties:
-        id: { type: integer }
-        obligacion_id: { type: integer }
-        numero_obligacion: { $ref: '#/components/schemas/NumeroObligacion' }
-        fecha: { type: string, format: date }
-        medio: { type: string, enum: [CORREO, SMS, CARTA] }
-        contacto: { type: string, description: Contacto enmascarado. }
-        estado: { type: string, enum: [ENVIADO, ENTREGADO] }
-    AvisoPrevioPanel:
-      type: object
-      required: [obligacion_id, numero_obligacion, nombre_titular, estado_tu, valor_mora, fecha_corte, situacion_aviso, puede_reportar_desde, retencion, ingresa_en_corte]
-      properties:
-        obligacion_id: { type: integer }
-        numero_obligacion: { $ref: '#/components/schemas/NumeroObligacion' }
-        nombre_titular: { type: string }
-        estado_tu: { $ref: '#/components/schemas/EstadoObligacion' }
-        valor_mora: { $ref: '#/components/schemas/Pesos' }
-        fecha_corte: { type: string, format: date }
-        situacion_aviso: { type: string, enum: [A_TIEMPO, FUERA_DE_PLAZO, REBOTADO, SIN_AVISO] }
-        puede_reportar_desde: { type: string, format: date, nullable: true }
-        retencion: { type: string, enum: [AVISO_PREVIO, REVISION_JURIDICA], nullable: true }
-        ingresa_en_corte: { type: boolean }
-    AvisosMasivosResultado:
-      type: object
-      required: [enviados, numeros_obligacion]
-      properties:
-        enviados: { type: integer, minimum: 0 }
-        numeros_obligacion:
-          type: array
-          items: { $ref: '#/components/schemas/NumeroObligacion' }
-    ConceptoJuridicoRequest:
-      type: object
-      required: [decision, referencia, fecha]
-      properties:
-        decision: { type: string, enum: [REPORTAR, NO_REPORTAR] }
-        referencia: { type: string, minLength: 1, maxLength: 80 }
-        fecha: { type: string, format: date }
-        observacion: { type: string, maxLength: 200, nullable: true }
-    ConceptoJuridico:
-      type: object
-      required: [decision, referencia, fecha, observacion, registrado_por]
-      properties:
-        decision: { type: string, enum: [REPORTAR, NO_REPORTAR] }
-        referencia: { type: string, maxLength: 80 }
-        fecha: { type: string, format: date }
-        observacion: { type: string, maxLength: 200 }
-        registrado_por: { type: string, nullable: true }
-    RevisionJuridica:
-      type: object
-      required: [numero_obligacion, nombre_titular, alerta_juridica, fecha_exigibilidad, valor_mora, concepto_juridico, retencion]
-      properties:
-        numero_obligacion: { $ref: '#/components/schemas/NumeroObligacion' }
-        nombre_titular: { type: string }
-        alerta_juridica: { type: string, enum: [PRIMER_REPORTE_TARDIO, DATO_CADUCADO] }
-        fecha_exigibilidad: { type: string, format: date }
-        valor_mora: { $ref: '#/components/schemas/Pesos' }
-        concepto_juridico: { allOf: [{ $ref: '#/components/schemas/ConceptoJuridico' }], nullable: true }
-        retencion: { type: string, enum: [AVISO_PREVIO, REVISION_JURIDICA], nullable: true }
     ObligacionResumen:
       type: object
       required: [obligacion_id, numero_obligacion, nombre_titular, numero_identificacion, estado_tu, edad_mora, dias_mora, cuotas_mora, valor_mora, valor_saldo, cerrada, primer_reporte, caducado, en_reclamo, eliminada, requiere_revision]
@@ -5086,7 +5268,7 @@ components:
         generado_por: { type: string, nullable: true }
         n_registros: { type: integer, minimum: 0, description: Registros tipo 2 (uno por obligación y titular). }
         total_registros: { type: integer, minimum: 0, description: Total del registro tipo 9 (incluye el 1 y el 9). }
-        n_excluidas: { type: integer, minimum: 0, description: Cerradas en cortes anteriores, eliminadas o retenidas por aviso previo/revisión jurídica (no cuentan como reportadas). }
+        n_excluidas: { type: integer, minimum: 0, description: Cerradas en cortes anteriores o eliminadas (no cuentan como omitidas). }
         saldo_total: { $ref: '#/components/schemas/Pesos' }
         longitud_registro_tipo2: { type: integer, example: 930, description: Parámetro por confirmar con TransUnion (930 declarados contra 929 de la suma de campos). }
         apto_envio: { type: boolean, description: "`false` si la entidad lleva marcador (RF57)." }
@@ -5095,6 +5277,8 @@ components:
         fecha_envio: { type: string, format: date, nullable: true }
         estado_corte: { $ref: '#/components/schemas/EstadoCorte' }
         tiene_resultados: { type: boolean, description: Si ya se cargaron los archivos de respuesta de TransUnion (RF54). }
+        n_retenidas: { type: integer, minimum: 0, description: "0.11. Obligaciones en mora retenidas del archivo por aviso previo o revisión jurídica." }
+        respaldo: { $ref: '#/components/schemas/RespaldoArchivo' }
     TipoArchivoResultado:
       type: string
       description: Archivos de respuesta del reporte mensual (Manual, p. 43). Desde la 0.9.4 no incluye los de reclamos (Reclamos Batch, p. 57).
@@ -5302,7 +5486,7 @@ components:
         codigo_sucursal: { type: string, pattern: '^[A-Z0-9]{6}$' }
     PanelResumen:
       type: object
-      required: [fecha_ultimo_ciclo, total_obligaciones, distribucion, ultimo_archivo, en_reclamo, novedades_pendientes, con_dos_o_mas_cuotas, entidad_con_marcador, avisos_pendientes, proximo_corte, deudores_alto_riesgo, revision_juridica_pendiente]
+      required: [fecha_ultimo_ciclo, total_obligaciones, distribucion, ultimo_archivo, en_reclamo, novedades_pendientes, con_dos_o_mas_cuotas, entidad_con_marcador]
       properties:
         fecha_ultimo_ciclo: { type: string, format: date, nullable: true }
         total_obligaciones: { type: integer, minimum: 0 }
@@ -5312,10 +5496,146 @@ components:
         novedades_pendientes: { type: integer, minimum: 0 }
         con_dos_o_mas_cuotas: { type: integer, minimum: 0, description: Obligaciones abiertas con 2 o más cuotas en mora (RF19). }
         entidad_con_marcador: { type: boolean }
-        avisos_pendientes: { type: integer, minimum: 0 }
-        proximo_corte: { type: string, format: date, nullable: true }
-        deudores_alto_riesgo: { type: integer, minimum: 0 }
-        revision_juridica_pendiente: { type: integer, minimum: 0 }
+        avisos_pendientes: { type: integer, minimum: 0, description: "0.11 (RF36). Obligaciones en mora sin aviso a tiempo para el próximo corte." }
+        proximo_corte: { type: string, format: date, description: "0.11. Corte al que se refiere `avisos_pendientes`." }
+        deudores_alto_riesgo: { type: integer, minimum: 0, description: "0.11 (RF41)." }
+        revision_juridica_pendiente: { type: integer, minimum: 0, description: "0.11 (C-41). Casos con alerta jurídica sin concepto." }
+    # ═════ Iteración 3 · HU-E (propuesta, contrato 0.11) ═════
+    RespaldoArchivo:
+      type: object
+      nullable: true
+      required: [id, hash_sha256, tamano_bytes, fecha_respaldo]
+      description: "0.11 (RF34). Resumen de la copia de respaldo del archivo; el detalle está en `GET /respaldos/`."
+      properties:
+        id: { type: integer }
+        hash_sha256: { type: string, pattern: '^[0-9a-f]{64}$' }
+        tamano_bytes: { type: integer, minimum: 0 }
+        fecha_respaldo: { type: string, format: date-time }
+    Respaldo:
+      type: object
+      required: [id, archivo_id, nombre_archivo, corte_id, fecha_corte, fecha_respaldo, usuario, obligaciones_fuente, pagos, tamano_bytes, hash_sha256, verificado_en, integro, archivo_enviado]
+      description: Copia de respaldo del archivo plano y de su información fuente (`NV_RESPALDO_ARCHIVO`, RF34).
+      properties:
+        id: { type: integer }
+        archivo_id: { type: integer }
+        nombre_archivo: { type: string, example: SSRXXXXXX20260930.txt }
+        corte_id: { type: integer }
+        fecha_corte: { type: string, format: date }
+        fecha_respaldo: { type: string, format: date-time }
+        usuario: { type: string, nullable: true }
+        obligaciones_fuente: { type: integer, minimum: 0, description: "Obligaciones de la información fuente (incluidas y retenidas)." }
+        pagos: { type: integer, minimum: 0, description: "Pagos del corte guardados con la copia." }
+        tamano_bytes: { type: integer, minimum: 0 }
+        hash_sha256: { type: string, pattern: '^[0-9a-f]{64}$' }
+        verificado_en: { type: string, format: date-time, nullable: true, description: "Última verificación; `null` si nunca se verificó." }
+        integro: { type: boolean, nullable: true, description: "Resultado de la última verificación; `null` si nunca se verificó." }
+        archivo_enviado: { type: boolean }
+    ReporteDeObligacion:
+      type: object
+      required: [archivo_id, fecha_corte, nombre, fecha_generacion, apto_envio, enviado, estado_corte]
+      properties:
+        archivo_id: { type: integer }
+        fecha_corte: { type: string, format: date }
+        nombre: { type: string }
+        fecha_generacion: { type: string, format: date-time }
+        apto_envio: { type: boolean }
+        enviado: { type: boolean }
+        estado_corte: { $ref: '#/components/schemas/EstadoCorte' }
+    MedioAviso:
+      type: string
+      enum: [CORREO, SMS, CARTA]
+      description: "Medio de contacto del aviso previo (RF37): correo electrónico, SMS o carta a la dirección del sistema comercial."
+    EstadoAviso:
+      type: string
+      enum: [ENVIADO, ENTREGADO, REBOTADO]
+    AvisoPrevio:
+      type: object
+      description: '`enviado_por` llega en los avisos de una obligación (`/obligaciones/{id}/cumplimiento/`); la respuesta de `POST /avisos-previos/` no lo trae.'
+      required: [id, obligacion_id, numero_obligacion, fecha, medio, contacto, estado]
+      properties:
+        id: { type: integer }
+        obligacion_id: { type: integer, nullable: true }
+        numero_obligacion: { $ref: '#/components/schemas/NumeroObligacion' }
+        fecha: { type: string, format: date, description: "Fecha de envío (o de entrega, si es carta)." }
+        medio: { $ref: '#/components/schemas/MedioAviso' }
+        contacto: { type: string, example: 'm•••••@example.com', description: "Contacto usado, **enmascarado**." }
+        estado: { $ref: '#/components/schemas/EstadoAviso' }
+        enviado_por: { type: string, nullable: true, description: "`null` si lo envió el sistema." }
+    AvisoPrevioRequest:
+      type: object
+      required: [numero_obligacion, medio]
+      properties:
+        numero_obligacion: { $ref: '#/components/schemas/NumeroObligacion' }
+        medio: { $ref: '#/components/schemas/MedioAviso' }
+        fecha_entrega: { type: string, format: date, description: "Obligatoria si el medio es `CARTA`; no puede ser futura." }
+    DecisionJuridica:
+      type: string
+      enum: [REPORTAR, NO_REPORTAR]
+    ConceptoJuridico:
+      type: object
+      required: [decision, referencia, fecha, observacion, registrado_por]
+      properties:
+        decision: { $ref: '#/components/schemas/DecisionJuridica' }
+        referencia: { type: string, maxLength: 80, example: Memorando JUR-2026-114 }
+        fecha: { type: string, format: date }
+        observacion: { type: string, maxLength: 200 }
+        registrado_por: { type: string, nullable: true }
+    ConceptoJuridicoRequest:
+      type: object
+      required: [decision, referencia, fecha]
+      properties:
+        decision: { $ref: '#/components/schemas/DecisionJuridica' }
+        referencia: { type: string, maxLength: 80 }
+        fecha: { type: string, format: date }
+        observacion: { type: string, maxLength: 200 }
+    CumplimientoObligacion:
+      type: object
+      required: [fecha_corte, en_mora, situacion_aviso, puede_reportar_desde, alerta_juridica, concepto_juridico, retencion, avisos]
+      properties:
+        fecha_corte: { type: string, format: date, nullable: true }
+        en_mora: { type: boolean }
+        situacion_aviso: { type: string, nullable: true, enum: [A_TIEMPO, FUERA_DE_PLAZO, REBOTADO, SIN_AVISO, null], description: "`null` si no está en mora o ya cerró." }
+        puede_reportar_desde: { type: string, format: date, nullable: true }
+        alerta_juridica: { type: string, nullable: true, enum: [PRIMER_REPORTE_TARDIO, DATO_CADUCADO, null] }
+        concepto_juridico: { type: object, nullable: true, allOf: [{ $ref: '#/components/schemas/ConceptoJuridico' }] }
+        retencion: { type: string, nullable: true, enum: [AVISO_PREVIO, REVISION_JURIDICA, null], description: "Por qué se retiene del archivo del corte; `null` si puede reportarse." }
+        avisos: { type: array, items: { $ref: '#/components/schemas/AvisoPrevio' } }
+    TipoReporteComplementario:
+      type: string
+      enum: [RESUMEN_CARTERA, INCONSISTENCIAS, OBLIGACIONES_EN_MORA, DEUDORES_ALTO_RIESGO, AVISOS_PREVIOS, REVISION_JURIDICA, HISTORICO_OBLIGACION]
+    FormatoReporte:
+      type: string
+      enum: [XLSX, PDF]
+    TipoReporteDisponible:
+      type: object
+      required: [tipo, nombre, descripcion, filas]
+      properties:
+        tipo: { $ref: '#/components/schemas/TipoReporteComplementario' }
+        nombre: { type: string, example: Resumen de cartera }
+        descripcion: { type: string }
+        filas: { type: integer, minimum: 0 }
+    ReporteComplementarioRequest:
+      type: object
+      required: [tipo, formato]
+      properties:
+        tipo: { $ref: '#/components/schemas/TipoReporteComplementario' }
+        formato: { $ref: '#/components/schemas/FormatoReporte' }
+        corte_id: { type: integer, description: "Por defecto, el último corte." }
+        obligacion_id: { type: integer, description: "Obligatorio en `HISTORICO_OBLIGACION`." }
+    ReporteComplementario:
+      type: object
+      required: [id, tipo, nombre, corte_id, fecha_corte, obligacion_id, formato, filas, generado_por, fecha_generacion]
+      properties:
+        id: { type: integer }
+        tipo: { $ref: '#/components/schemas/TipoReporteComplementario' }
+        nombre: { type: string, example: Resumen de cartera }
+        corte_id: { type: integer, nullable: true }
+        fecha_corte: { type: string, format: date, nullable: true }
+        obligacion_id: { type: integer, nullable: true }
+        formato: { $ref: '#/components/schemas/FormatoReporte' }
+        filas: { type: integer, minimum: 0 }
+        generado_por: { type: string, nullable: true }
+        fecha_generacion: { type: string, format: date-time }
     Dashboard:
       type: object
       required: [fecha_corte, cortes, desde, hasta, rango_mora, orden, indicadores, por_estado, por_edad_mora, evolucion, ranking]
@@ -5342,43 +5662,63 @@ components:
           type: array
           maxItems: 8
           items: { $ref: '#/components/schemas/DashboardDeudor' }
+    PesosScore:
+      type: object
+      required: [veces_mora, monto_promedio, tendencia, pagos_parciales]
+      properties:
+        veces_mora: { type: integer, minimum: 0, maximum: 100 }
+        monto_promedio: { type: integer, minimum: 0, maximum: 100 }
+        tendencia: { type: integer, minimum: 0, maximum: 100 }
+        pagos_parciales: { type: integer, minimum: 0, maximum: 100 }
+      description: Los cuatro pesos deben sumar 100.
+    ParametrosScore:
+      type: object
+      required: [pesos, umbral, por_confirmar, actualizado_por, fecha_actualizacion]
+      properties:
+        pesos: { $ref: '#/components/schemas/PesosScore' }
+        umbral: { type: integer, minimum: 1, maximum: 100, example: 60 }
+        por_confirmar: { type: boolean, description: "`true` mientras sean los valores iniciales sin confirmar con CENS." }
+        actualizado_por: { type: string, nullable: true }
+        fecha_actualizacion: { type: string, format: date-time, nullable: true }
+    ScoreCartera:
+      type: object
+      required: [fecha_corte, nivel, umbral, total, resultados]
+      properties:
+        fecha_corte: { type: string, format: date, nullable: true }
+        nivel: { type: string, enum: [ALTO, MEDIO, BAJO, null], nullable: true }
+        umbral: { type: integer, minimum: 1, maximum: 100 }
+        total: { type: integer, minimum: 0 }
+        resultados:
+          type: array
+          items: { $ref: '#/components/schemas/ScoreDeudor' }
+    AvisoPrevioPanel:
+      type: object
+      required: [obligacion_id, numero_obligacion, nombre_titular, estado_tu, valor_mora, fecha_corte, situacion_aviso, puede_reportar_desde, retencion, ingresa_en_corte]
+      properties:
+        obligacion_id: { type: integer }
+        numero_obligacion: { $ref: '#/components/schemas/NumeroObligacion' }
+        nombre_titular: { type: string }
+        estado_tu: { $ref: '#/components/schemas/EstadoObligacion' }
+        valor_mora: { $ref: '#/components/schemas/Pesos' }
+        fecha_corte: { type: string, format: date }
+        situacion_aviso: { type: string, enum: [A_TIEMPO, FUERA_DE_PLAZO, REBOTADO, SIN_AVISO] }
+        puede_reportar_desde: { type: string, format: date, nullable: true }
+        retencion: { type: string, enum: [AVISO_PREVIO, REVISION_JURIDICA, null], nullable: true }
+        ingresa_en_corte: { type: boolean }
+    AvisosMasivosResultado:
+      type: object
+      required: [enviados, numeros_obligacion]
+      properties:
+        enviados: { type: integer, minimum: 0 }
+        numeros_obligacion:
+          type: array
+          items: { $ref: '#/components/schemas/NumeroObligacion' }
     DashboardCorte:
       type: object
       required: [corte_id, fecha_corte]
       properties:
         corte_id: { type: integer }
         fecha_corte: { type: string, format: date }
-    DashboardIndicadores:
-      type: object
-      required: [obligaciones, saldo, valor_mora, porcentaje_mora]
-      properties:
-        obligaciones: { type: integer, minimum: 0 }
-        saldo: { type: integer, minimum: 0 }
-        valor_mora: { type: integer, minimum: 0 }
-        porcentaje_mora: { type: number, minimum: 0, multipleOf: 0.1 }
-    DashboardEstado:
-      type: object
-      required: [estado, label, cantidad, monto_total]
-      properties:
-        estado: { type: string }
-        label: { type: string }
-        cantidad: { type: integer, minimum: 0 }
-        monto_total: { type: integer, minimum: 0 }
-    DashboardEdadMora:
-      type: object
-      required: [tramo, cantidad, valor_mora]
-      properties:
-        tramo: { type: string, enum: [AL_DIA, '00', '01', '02', '03', 04-05, 06-11, 12-13, '14'] }
-        cantidad: { type: integer, minimum: 0 }
-        valor_mora: { type: integer, minimum: 0 }
-    DashboardEvolucion:
-      type: object
-      required: [fecha_corte, valor_mora, saldo, obligaciones]
-      properties:
-        fecha_corte: { type: string, format: date }
-        valor_mora: { type: integer, minimum: 0 }
-        saldo: { type: integer, minimum: 0 }
-        obligaciones: { type: integer, minimum: 0 }
     DashboardDeudor:
       type: object
       required: [nombre_deudor, numero_identificacion, obligaciones, saldo, valor_mora, dias_mora]
@@ -5389,3 +5729,86 @@ components:
         saldo: { type: integer, minimum: 0 }
         valor_mora: { type: integer, minimum: 0 }
         dias_mora: { type: integer, minimum: 0 }
+    DashboardEdadMora:
+      type: object
+      required: [tramo, cantidad, valor_mora]
+      properties:
+        tramo: { type: string, enum: [AL_DIA, '00', '01', '02', '03', 04-05, 06-11, 12-13, '14'] }
+        cantidad: { type: integer, minimum: 0 }
+        valor_mora: { type: integer, minimum: 0 }
+    DashboardEstado:
+      type: object
+      required: [estado, label, cantidad, monto_total]
+      properties:
+        estado: { type: string }
+        label: { type: string }
+        cantidad: { type: integer, minimum: 0 }
+        monto_total: { type: integer, minimum: 0 }
+    DashboardEvolucion:
+      type: object
+      required: [fecha_corte, valor_mora, saldo, obligaciones]
+      properties:
+        fecha_corte: { type: string, format: date }
+        valor_mora: { type: integer, minimum: 0 }
+        saldo: { type: integer, minimum: 0 }
+        obligaciones: { type: integer, minimum: 0 }
+    DashboardIndicadores:
+      type: object
+      required: [obligaciones, saldo, valor_mora, porcentaje_mora]
+      properties:
+        obligaciones: { type: integer, minimum: 0 }
+        saldo: { type: integer, minimum: 0 }
+        valor_mora: { type: integer, minimum: 0 }
+        porcentaje_mora: { type: number, minimum: 0, multipleOf: 0.1 }
+    ParametrosScoreEntrada:
+      type: object
+      required: [pesos, umbral]
+      properties:
+        pesos: { $ref: '#/components/schemas/PesosScore' }
+        umbral: { type: integer, minimum: 1, maximum: 100 }
+    RevisionJuridica:
+      type: object
+      required: [numero_obligacion, nombre_titular, alerta_juridica, fecha_exigibilidad, valor_mora, concepto_juridico, retencion]
+      properties:
+        numero_obligacion: { $ref: '#/components/schemas/NumeroObligacion' }
+        nombre_titular: { type: string }
+        alerta_juridica: { type: string, enum: [PRIMER_REPORTE_TARDIO, DATO_CADUCADO] }
+        fecha_exigibilidad: { type: string, format: date }
+        valor_mora: { $ref: '#/components/schemas/Pesos' }
+        concepto_juridico: { allOf: [{ $ref: '#/components/schemas/ConceptoJuridico' }], nullable: true }
+        retencion: { type: string, enum: [AVISO_PREVIO, REVISION_JURIDICA, null], nullable: true }
+    ScoreDeudor:
+      type: object
+      required: [nombre_deudor, numero_identificacion, score, nivel, variables]
+      properties:
+        nombre_deudor: { type: string }
+        numero_identificacion: { type: string, description: Identificación enmascarada. }
+        score: { type: number, minimum: 0, maximum: 100 }
+        nivel: { type: string, enum: [ALTO, MEDIO, BAJO] }
+        variables: { $ref: '#/components/schemas/VariablesScore' }
+    ScoreHistorial:
+      type: object
+      required: [id, fecha, usuario, pesos, umbral, detalle]
+      properties:
+        id: { type: integer }
+        fecha: { type: string, format: date-time }
+        usuario: { type: string, nullable: true }
+        pesos: { $ref: '#/components/schemas/PesosScore' }
+        umbral: { type: integer }
+        detalle: { type: string }
+
+    # ── Errores ──
+    SimulacionScore:
+      type: object
+      required: [alto_riesgo, alto_riesgo_actual]
+      properties:
+        alto_riesgo: { type: integer, minimum: 0 }
+        alto_riesgo_actual: { type: integer, minimum: 0 }
+    VariablesScore:
+      type: object
+      required: [veces_en_mora, monto_promedio_adeudado, tendencia_cuotas, pagos_parciales]
+      properties:
+        veces_en_mora: { type: integer, minimum: 0, description: Meses con mora en los últimos 12 meses. }
+        monto_promedio_adeudado: { type: integer, minimum: 0, description: Saldo mensual promedio en pesos. }
+        tendencia_cuotas: { type: integer, minimum: -3, maximum: 3 }
+        pagos_parciales: { type: integer, minimum: 0, description: Meses con pago y mora restante. }
