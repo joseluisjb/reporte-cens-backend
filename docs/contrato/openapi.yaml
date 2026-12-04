@@ -81,7 +81,8 @@ info:
     una lista; el dashboard trae los cortes como objetos, `estado` en `por_estado` y `nombre_deudor` en
     el ranking; el score devuelve `{ total, resultados }` por deudor y las ponderaciones se llaman
     `veces_mora`. Los resúmenes que antes traía la respuesta los calcula el frontend. Los respaldos
-    (RF34) siguen como propuesta: el backend todavía no los tiene.
+    (RF34) quedan implementados (backend PR #132): `respaldo` y `n_retenidas` del `Archivo` llegan en
+    `null` en los archivos generados antes de RF34, y la copia se descarga como `text/plain`.
 
     ## Reglas generales
 
@@ -191,7 +192,7 @@ tags:
   - name: Reportes complementarios
     description: RF33 · Clara y Dilan · implementado (0.12) · pantalla 17 · solo Analista de Cartera
   - name: Respaldos
-    description: RF34 · Clara y Dilan · propuesta (0.11) · pantalla 18 · solo Analista de Cartera
+    description: RF34 · Clara, Dilan y José Luis · implementado (0.12) · pantalla 18 · solo Analista de Cartera
   - name: Aviso previo
     description: RF36, RF37 · Clara · implementado (0.12) · pantalla 19 · solo Analista de Cartera
   - name: Revisión jurídica
@@ -3759,7 +3760,7 @@ paths:
         Cada vez que se genera un archivo para TransUnion se guarda una copia del archivo plano y de la
         información fuente del corte (obligaciones, pagos y parámetros), con su huella SHA-256. Sin esa
         copia no se puede registrar el envío (`409` en `registrar-envio`). Del más reciente al más
-        antiguo. El tiempo de conservación está por definir con CENS. *Propuesta.*
+        antiguo. El tiempo de conservación está por definir con CENS.
       operationId: respaldosList
       x-roles: [Analista de Cartera]
       responses:
@@ -3777,7 +3778,7 @@ paths:
     post:
       tags: [Respaldos]
       summary: Verificar la integridad de un respaldo (RF34)
-      description: Vuelve a calcular la huella de la copia guardada y la compara con la registrada. Sin cuerpo. Queda en la auditoría. *Propuesta.*
+      description: Vuelve a calcular la huella de la copia guardada y la compara con la registrada. Sin cuerpo. Queda en la auditoría.
       operationId: respaldosVerificar
       x-roles: [Analista de Cartera]
       parameters:
@@ -3796,7 +3797,7 @@ paths:
     get:
       tags: [Respaldos]
       summary: Descargar la copia del archivo plano (RF34)
-      description: La copia byte a byte del archivo que se generó (Windows-1252). La huella sale también en `X-Hash-SHA256`. *Propuesta.*
+      description: La copia byte a byte del archivo que se generó (Windows-1252). La huella sale también en `X-Hash-SHA256`.
       operationId: respaldosDescarga
       x-roles: [Analista de Cartera]
       parameters:
@@ -3810,8 +3811,9 @@ paths:
             X-Hash-SHA256:
               schema: { type: string, pattern: '^[0-9a-f]{64}$' }
           content:
-            application/octet-stream:
+            text/plain:
               schema: { type: string, format: binary }
+              description: Como la descarga del archivo, en Windows-1252 (`text/plain; charset=windows-1252`).
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -5277,8 +5279,12 @@ components:
         fecha_envio: { type: string, format: date, nullable: true }
         estado_corte: { $ref: '#/components/schemas/EstadoCorte' }
         tiene_resultados: { type: boolean, description: Si ya se cargaron los archivos de respuesta de TransUnion (RF54). }
-        n_retenidas: { type: integer, minimum: 0, description: "0.11. Obligaciones en mora retenidas del archivo por aviso previo o revisión jurídica." }
-        respaldo: { $ref: '#/components/schemas/RespaldoArchivo' }
+        n_retenidas: { type: integer, minimum: 0, nullable: true, description: "0.11. Obligaciones en mora retenidas del archivo por aviso previo o revisión jurídica. `null` en los archivos generados antes de RF34, que no guardaron la información fuente." }
+        respaldo:
+          nullable: true
+          description: Copia de respaldo del archivo (RF34). `null` en los archivos generados antes de RF34.
+          allOf:
+            - $ref: '#/components/schemas/RespaldoArchivo'
     TipoArchivoResultado:
       type: string
       description: Archivos de respuesta del reporte mensual (Manual, p. 43). Desde la 0.9.4 no incluye los de reclamos (Reclamos Batch, p. 57).
