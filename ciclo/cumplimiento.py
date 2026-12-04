@@ -128,6 +128,29 @@ def plazo_aviso(conexion=None):
         return PLAZO_AVISO_POR_DEFECTO
 
 
+def guardar_plazo_aviso(valor, usuario=None):
+    """Persiste PLAZO_AVISO_PREVIO en NV_PARAMETRO y deja trazabilidad en la bitácora."""
+    with transaction.atomic():
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "MERGE INTO NEXOVOLT.NV_PARAMETRO d "
+                "USING (SELECT %s AS CLAVE, %s AS VALOR FROM DUAL) s "
+                "ON (d.CLAVE = s.CLAVE) "
+                "WHEN MATCHED THEN UPDATE SET d.VALOR = s.VALOR, "
+                "d.FECHA_MODIFICACION = SYSTIMESTAMP "
+                "WHEN NOT MATCHED THEN INSERT (CLAVE, VALOR) "
+                "VALUES (s.CLAVE, s.VALOR)",
+                ["PLAZO_AVISO_PREVIO", str(valor)],
+            )
+    with tolerar_fallo_bitacora("PLAZO_AVISO_ACTUALIZADO"):
+        registrar_bitacora(
+            "PLAZO_AVISO_ACTUALIZADO", "NV_PARAMETRO", "PLAZO_AVISO_PREVIO",
+            f"{valor} días calendario",
+            usuario=usuario,
+        )
+    return valor
+
+
 def _nombres(ids):
     ids = {i for i in ids if i is not None}
     return dict(Usuario.objects.filter(pk__in=ids).values_list("pk", "nombre")) if ids else {}

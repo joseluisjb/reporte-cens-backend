@@ -8,7 +8,7 @@ from django.test import override_settings
 from rest_framework.test import APIRequestFactory, force_authenticate
 
 from ciclo import cumplimiento
-from ciclo.views import AvisosPreviosViewSet
+from ciclo.views import AvisosPreviosViewSet, ParametrosAvisoPrevioView
 from tests.ayudas import usuario_con_rol
 
 
@@ -356,3 +356,50 @@ def test_post_masivo_retorna_conteo_enviados_y_omitidas():
         response = AvisosPreviosViewSet.as_view({"post": "masivo"})(request)
     assert response.status_code == 200
     assert response.data == resultado
+
+
+def test_get_parametros_aviso_previo_devuelve_plazo():
+    request = APIRequestFactory().get("/api/parametros/aviso-previo/")
+    force_authenticate(request, user=_usuario())
+    with patch("ciclo.views.cumplimiento.plazo_aviso", return_value=20):
+        response = ParametrosAvisoPrevioView.as_view()(request)
+    assert response.status_code == 200
+    assert response.data == {"plazo_aviso_previo": 20}
+
+
+def test_put_parametros_aviso_previo_guarda_y_devuelve_nuevo_valor():
+    request = APIRequestFactory().put(
+        "/api/parametros/aviso-previo/",
+        {"plazo_aviso_previo": 15},
+        format="json",
+    )
+    force_authenticate(request, user=usuario_con_rol("ADMINISTRADOR"))
+    with patch("ciclo.views.cumplimiento.guardar_plazo_aviso", return_value=15) as guardar:
+        response = ParametrosAvisoPrevioView.as_view()(request)
+    assert response.status_code == 200
+    assert response.data == {"plazo_aviso_previo": 15}
+    guardar.assert_called_once_with(15, usuario=request.user)
+
+
+def test_put_parametros_aviso_previo_rechaza_valor_fuera_de_rango():
+    for valor_invalido in [0, 91]:
+        request = APIRequestFactory().put(
+            "/api/parametros/aviso-previo/",
+            {"plazo_aviso_previo": valor_invalido},
+            format="json",
+        )
+        force_authenticate(request, user=usuario_con_rol("ADMINISTRADOR"))
+        response = ParametrosAvisoPrevioView.as_view()(request)
+        assert response.status_code == 400, f"esperaba 400 para valor={valor_invalido}"
+        assert "plazo_aviso_previo" in response.data
+
+
+def test_put_parametros_aviso_previo_requiere_administrador():
+    request = APIRequestFactory().put(
+        "/api/parametros/aviso-previo/",
+        {"plazo_aviso_previo": 15},
+        format="json",
+    )
+    force_authenticate(request, user=_usuario())
+    response = ParametrosAvisoPrevioView.as_view()(request)
+    assert response.status_code == 403
