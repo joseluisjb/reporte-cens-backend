@@ -253,7 +253,6 @@ def _registrar_eliminacion(obligacion_id, novedad_id, fecha, motivo_eliminacion,
             usuario=usuario,
         )
 
-
 def rechazar_novedad(novedad_id, motivo_rechazo, usuario=None):
     nov = _fetch_novedad(novedad_id)
     if nov["estado"] != "PENDIENTE":
