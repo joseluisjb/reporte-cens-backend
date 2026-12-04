@@ -11,12 +11,14 @@ from ciclo import cumplimiento, reportes_complementarios, servicios
 from ciclo.serializers import (
     AvisoPrevioCreateSerializer,
     AvisosPreviosMasivosSerializer,
+    ConceptoJuridicoCreateSerializer,
     CicloCreateSerializer,
     CicloResumenSerializer,
     CicloDetalleSerializer,
     MatrizEstadosSerializer,
     ObligacionResumenSerializer,
     ObligacionDetalleSerializer,
+    RevisionJuridicaSerializer,
     ResumenObligacionesSerializer,
 )
 
@@ -298,6 +300,34 @@ class AvisosPreviosViewSet(viewsets.ViewSet):
                 status=status.HTTP_502_BAD_GATEWAY,
             )
         return Response(resultado)
+
+
+class RevisionJuridicaView(APIView):
+    permission_classes = [EsAnalista]
+
+    def get(self, request):
+        revisiones = cumplimiento.listar_revision_juridica()
+        return Response(RevisionJuridicaSerializer(revisiones, many=True).data)
+
+
+class RevisionJuridicaDetalleView(APIView):
+    permission_classes = [EsAnalista]
+
+    def put(self, request, numero_obligacion):
+        serializer = ConceptoJuridicoCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            revision = cumplimiento.registrar_concepto_juridico(
+                numero_obligacion,
+                serializer.validated_data,
+                usuario=request.user,
+            )
+        except cumplimiento.RevisionJuridicaNoEncontrada:
+            return Response(
+                {"detail": "No hay una revisión jurídica vigente para la obligación."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        return Response(RevisionJuridicaSerializer(revision).data)
 
 
 class PanelView(APIView):

@@ -19,6 +19,8 @@ from ciclo.views import (
     MatrizEstadosView,
     ObligacionesViewSet,
     PanelView,
+    RevisionJuridicaDetalleView,
+    RevisionJuridicaView,
     ReportesComplementariosViewSet,
 )
 from novedades.views import EliminacionesViewSet, NovedadesViewSet
@@ -79,5 +81,11 @@ urlpatterns = [
         name="homologacion-estado",
     ),
     path("catalogos/<str:nombre>/", CatalogoView.as_view(), name="catalogo"),
+    path("revision-juridica/", RevisionJuridicaView.as_view(), name="revision-juridica"),
+    path(
+        "revision-juridica/<path:numero_obligacion>/",
+        RevisionJuridicaDetalleView.as_view(),
+        name="revision-juridica-detalle",
+    ),
     path("panel/resumen/", PanelView.as_view(), name="panel-resumen"),
 ] + router.urls

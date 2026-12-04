@@ -1827,6 +1827,62 @@ paths:
               schema: { $ref: '#/components/schemas/ErrorDetail' }
               example: { detail: 'No fue posible enviar la notificación. Intenta de nuevo.', code: servicio_notificaciones }
 
+  /revision-juridica/:
+    get:
+      tags: [Obligaciones]
+      summary: Consultar obligaciones para revisión jurídica (RF56, C-41)
+      description: Lista las obligaciones del último corte con una alerta jurídica vigente.
+      operationId: revisionJuridicaList
+      x-roles: [Analista de Cartera]
+      responses:
+        '200':
+          description: Obligaciones que requieren revisión jurídica.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/RevisionJuridica' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /revision-juridica/{numero_obligacion}/:
+    put:
+      tags: [Obligaciones]
+      summary: Registrar un concepto jurídico (RF56, C-41)
+      description: |
+        Agrega un concepto al historial de la obligación. REPORTAR levanta la retención jurídica;
+        NO_REPORTAR la conserva. La retención por aviso previo se evalúa independientemente.
+      operationId: revisionJuridicaUpdate
+      x-roles: [Analista de Cartera]
+      parameters:
+        - name: numero_obligacion
+          in: path
+          required: true
+          schema: { $ref: '#/components/schemas/NumeroObligacion' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ConceptoJuridicoRequest' }
+      responses:
+        '200':
+          description: Concepto registrado y retención recalculada.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RevisionJuridica' }
+        '400':
+          description: Decisión, referencia o fecha inválida.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorCampos' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404':
+          description: No hay una revisión jurídica vigente para esa obligación.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorDetail' }
+
   /obligaciones/{id}/:
     get:
       tags: [Obligaciones]
@@ -4428,6 +4484,34 @@ components:
         numeros_obligacion:
           type: array
           items: { $ref: '#/components/schemas/NumeroObligacion' }
+    ConceptoJuridicoRequest:
+      type: object
+      required: [decision, referencia, fecha]
+      properties:
+        decision: { type: string, enum: [REPORTAR, NO_REPORTAR] }
+        referencia: { type: string, minLength: 1, maxLength: 80 }
+        fecha: { type: string, format: date }
+        observacion: { type: string, maxLength: 200, nullable: true }
+    ConceptoJuridico:
+      type: object
+      required: [decision, referencia, fecha, observacion, registrado_por]
+      properties:
+        decision: { type: string, enum: [REPORTAR, NO_REPORTAR] }
+        referencia: { type: string, maxLength: 80 }
+        fecha: { type: string, format: date }
+        observacion: { type: string, maxLength: 200 }
+        registrado_por: { type: string, nullable: true }
+    RevisionJuridica:
+      type: object
+      required: [numero_obligacion, nombre_titular, alerta_juridica, fecha_exigibilidad, valor_mora, concepto_juridico, retencion]
+      properties:
+        numero_obligacion: { $ref: '#/components/schemas/NumeroObligacion' }
+        nombre_titular: { type: string }
+        alerta_juridica: { type: string, enum: [PRIMER_REPORTE_TARDIO, DATO_CADUCADO] }
+        fecha_exigibilidad: { type: string, format: date }
+        valor_mora: { $ref: '#/components/schemas/Pesos' }
+        concepto_juridico: { allOf: [{ $ref: '#/components/schemas/ConceptoJuridico' }], nullable: true }
+        retencion: { type: string, enum: [AVISO_PREVIO, REVISION_JURIDICA], nullable: true }
     ObligacionResumen:
       type: object
       required: [obligacion_id, numero_obligacion, nombre_titular, numero_identificacion, estado_tu, edad_mora, dias_mora, cuotas_mora, valor_mora, valor_saldo, cerrada, primer_reporte, caducado, en_reclamo, eliminada, requiere_revision]

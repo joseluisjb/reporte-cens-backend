@@ -41,6 +41,41 @@ class AvisosPreviosMasivosSerializer(serializers.Serializer):
     fecha_corte = serializers.DateField()
 
 
+class ConceptoJuridicoCreateSerializer(serializers.Serializer):
+    decision = serializers.ChoiceField(choices=("REPORTAR", "NO_REPORTAR"))
+    referencia = serializers.CharField(max_length=80, trim_whitespace=True)
+    fecha = serializers.DateField()
+    observacion = serializers.CharField(
+        max_length=200,
+        required=False,
+        allow_null=True,
+        allow_blank=True,
+    )
+
+
+class ConceptoJuridicoSerializer(serializers.Serializer):
+    decision = serializers.ChoiceField(choices=("REPORTAR", "NO_REPORTAR"))
+    referencia = serializers.CharField()
+    fecha = serializers.DateField()
+    observacion = serializers.CharField()
+    registrado_por = serializers.CharField(allow_null=True)
+
+
+class RevisionJuridicaSerializer(serializers.Serializer):
+    numero_obligacion = serializers.CharField()
+    nombre_titular = serializers.CharField()
+    alerta_juridica = serializers.ChoiceField(
+        choices=("PRIMER_REPORTE_TARDIO", "DATO_CADUCADO")
+    )
+    fecha_exigibilidad = serializers.DateField()
+    valor_mora = serializers.IntegerField(min_value=0)
+    concepto_juridico = ConceptoJuridicoSerializer(allow_null=True)
+    retencion = serializers.ChoiceField(
+        choices=("AVISO_PREVIO", "REVISION_JURIDICA"),
+        allow_null=True,
+    )
+
+
 class ReglaAplicadaSerializer(serializers.Serializer):
     rf = serializers.CharField()
     texto = serializers.CharField()

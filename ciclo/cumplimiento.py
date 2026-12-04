@@ -12,7 +12,7 @@ complementarios (RF33). Las reglas son las de la guía (`docs/CAMBIOS_GUIA_TU.md
 
 El endpoint de envío usa `NV_AVISO_PREVIO` y el backend de Apps Script configurado en Django. Los
 festivos colombianos no se descuentan porque el proyecto todavía no define una fuente de festivos.
-La revisión jurídica sigue siendo de lectura mediante `NV_CONCEPTO_JURIDICO` (script 28).
+Los conceptos de revisión jurídica se registran en `NV_CONCEPTO_JURIDICO` (script 28).
 """
 import json
 import urllib.error
@@ -330,6 +330,99 @@ def cumplimiento_corte(corte_id, conexion=None):
             "concepto_juridico": concepto,
         })
     return resultado
+
+
+class RevisionJuridicaNoEncontrada(Exception):
+    pass
+
+
+def _revision_a_contrato(obligacion):
+    return {
+        "numero_obligacion": obligacion["numero_obligacion"],
+        "nombre_titular": obligacion["nombre_titular"],
+        "alerta_juridica": obligacion["alerta_juridica"],
+        "fecha_exigibilidad": fecha_str(obligacion["fecha_exigibilidad"]),
+        "valor_mora": obligacion["valor_mora"],
+        "concepto_juridico": obligacion["concepto_juridico"],
+        "retencion": obligacion["retencion"],
+    }
+
+
+def listar_revision_juridica():
+    corte_id = _ultimo_corte_ciclo()
+    if corte_id is None:
+        return []
+    return [
+        _revision_a_contrato(obligacion)
+        for obligacion in cumplimiento_corte(corte_id)
+        if obligacion["alerta_juridica"]
+    ]
+
+
+def registrar_concepto_juridico(numero_obligacion, datos, usuario):
+    corte_id = _ultimo_corte_ciclo()
+    if corte_id is None:
+        raise RevisionJuridicaNoEncontrada()
+    obligacion = next(
+        (
+            fila for fila in cumplimiento_corte(corte_id)
+            if fila["numero_obligacion"] == numero_obligacion and fila["alerta_juridica"]
+        ),
+        None,
+    )
+    if obligacion is None:
+        raise RevisionJuridicaNoEncontrada()
+
+    usuario_id = getattr(usuario, "pk", None)
+    if usuario_id is None:
+        raise ValueError("El usuario autenticado no tiene identificador.")
+    observacion = datos.get("observacion") or None
+    with transaction.atomic():
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "INSERT INTO NEXOVOLT.NV_CONCEPTO_JURIDICO "
+                "(CONCEPTO_ID, OBLIGACION_ID, NUMERO_OBLIGACION, DECISION, "
+                "REFERENCIA, FECHA, OBSERVACION, USUARIO_ID) "
+                "VALUES (NEXOVOLT.SEQ_NV_CONCEPTO_JURIDICO.NEXTVAL, %s, %s, %s, %s, %s, %s, %s)",
+                [
+                    obligacion["obligacion_id"],
+                    numero_obligacion,
+                    datos["decision"],
+                    datos["referencia"],
+                    datos["fecha"],
+                    observacion,
+                    usuario_id,
+                ],
+            )
+
+    concepto = {
+        "decision": datos["decision"],
+        "referencia": datos["referencia"],
+        "fecha": fecha_str(datos["fecha"]),
+        "observacion": observacion or "",
+        "registrado_por": getattr(usuario, "nombre", None),
+    }
+    with tolerar_fallo_bitacora("CONCEPTO_JURIDICO_REGISTRADO"):
+        registrar_bitacora(
+            "CONCEPTO_JURIDICO_REGISTRADO",
+            "NV_CONCEPTO_JURIDICO",
+            numero_obligacion,
+            f"Decisión: {datos['decision']}; referencia: {datos['referencia']}.",
+            usuario=usuario,
+        )
+
+    obligacion_actualizada = {
+        **obligacion,
+        "concepto_juridico": concepto,
+        "retencion": retencion(
+            obligacion["en_mora"],
+            obligacion["alerta_juridica"],
+            concepto,
+            obligacion["situacion_aviso"],
+            obligacion["reportada_en_negativo"],
+        ),
+    }
+    return _revision_a_contrato(obligacion_actualizada)
 
 
 class AvisoVigente(Exception):

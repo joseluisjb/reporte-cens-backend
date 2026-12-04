@@ -51,6 +51,7 @@ EVENTOS = {
     "ENVIO_REGISTRADO": ("Envío registrado", "modificacion", "Extracción"),
     "ARCHIVO_GENERADO": ("Archivo plano generado", "generacion", "Extracción"),
     "AVISO_PREVIO_REGISTRADO": ("Aviso previo registrado", "creacion", "Extracción"),
+    "CONCEPTO_JURIDICO_REGISTRADO": ("Concepto jurídico registrado", "creacion", "Extracción"),
     "ELIMINACION_BORRADOR": ("Corte eliminado", "eliminacion", "Extracción"),
     "ACTUALIZACION_MENSUAL": ("Actualización mensual", "calculo", "Extracción"),
     "CONSULTA_OBLIGACIONES": ("Consulta de obligaciones", "consulta", "Extracción"),

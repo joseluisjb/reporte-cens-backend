@@ -982,6 +982,21 @@ Con `{ "fecha_corte": "AAAA-MM-DD" }`, envía por correo a las obligaciones `SIN
 
 **Rol requerido**: `ANALISTA_CARTERA` · **Errores**: `422` si falta correo; `502` con `code: servicio_notificaciones` si Apps Script falla.
 
+#### GET /api/revision-juridica/
+
+Lista las obligaciones con alerta jurídica del último corte con ciclo, junto con la fecha de
+exigibilidad, la mora, el concepto más reciente y la retención actual.
+
+#### PUT /api/revision-juridica/{numero_obligacion}/
+
+Registra un concepto nuevo en `NV_CONCEPTO_JURIDICO`. El cuerpo requiere `decision`
+(`REPORTAR` o `NO_REPORTAR`), `referencia` y `fecha`; `observacion` es opcional. Se conserva el
+historial de conceptos: `REPORTAR` levanta la retención jurídica y `NO_REPORTAR` la conserva. La
+retención por aviso previo se evalúa de forma independiente.
+
+**Rol requerido**: `ANALISTA_CARTERA` · **Errores**: `400` por campos inválidos; `404` si la
+obligación no tiene una alerta jurídica en el corte actual.
+
 ---
 
 ### Reportes complementarios (RF33, contrato 0.11, pantalla 17)
