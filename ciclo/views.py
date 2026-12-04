@@ -12,6 +12,7 @@ from ciclo.serializers import (
     CicloCreateSerializer,
     CicloResumenSerializer,
     CicloDetalleSerializer,
+    DashboardFiltrosSerializer,
     MatrizEstadosSerializer,
     ObligacionResumenSerializer,
     ObligacionDetalleSerializer,
@@ -198,6 +199,16 @@ class PanelView(APIView):
 
     def get(self, request):
         return Response(servicios.obtener_panel_resumen())
+
+
+class DashboardView(APIView):
+    permission_classes = [EsAnalista]
+
+    def get(self, request):
+        serializer = DashboardFiltrosSerializer(data=request.query_params)
+        serializer.is_valid(raise_exception=True)
+        filtros = serializer.validated_data
+        return Response(servicios.obtener_dashboard(**filtros))
 
 
 class ReportesComplementariosViewSet(viewsets.ViewSet):

@@ -75,13 +75,23 @@ Verifica disponibilidad del servidor. No requiere autenticación.
 
 #### GET /api/panel/resumen/
 
-Además de los indicadores existentes, devuelve los KPI del dashboard calculados mediante SQL sobre Oracle:
-`total_obligaciones`, `por_estado` (`estado`, `label`, `cantidad`, `monto_total`), `mora_mensual`
-(seis meses calendario, usando el último corte enviado de cada mes; sin corte devuelve ceros) y
-`notificaciones_pendientes` (obligaciones en mora de primer reporte sin aviso enviado o entregado).
-El estado y su etiqueta permiten enlazar a `GET /api/obligaciones/?estado_tu=01`, que conserva el
-filtro para consulta/exportación. Reutiliza el endpoint existente, no crea una ruta `/dashboard/`.
+Conserva las tarjetas del panel y agrega `avisos_pendientes`, `proximo_corte`,
+`deudores_alto_riesgo` y `revision_juridica_pendiente`. Los avisos pendientes se cuentan con la
+misma situación de `ciclo/cumplimiento.py` usada por la consulta y el archivo; un aviso enviado
+fuera de plazo no se considera cumplido.
 **Rol requerido**: `ANALISTA_CARTERA`.
+
+#### GET /api/dashboard/
+
+Calcula con SQL directo sobre Oracle los indicadores, cortes disponibles, distribución por estado y
+edad de mora, evolución por corte y ranking de hasta ocho deudores. Acepta `desde` y `hasta`
+(`AAAA-MM-DD`), `rango_mora` (`todas`, `al_dia`, `1-29`, `30-89`, `90-179`, `180-359`, `360+`) y
+`orden` (`monto` o `dias`). Por defecto usa los últimos seis meses, todas las edades y orden por
+monto. Los valores monetarios se entregan como enteros y las identificaciones del ranking van
+enmascaradas.
+
+**Rol requerido**: `ANALISTA_CARTERA` · **Errores**: `400` con errores por campo si alguna fecha,
+rango u orden no es válido, o si `desde` es posterior a `hasta`.
 
 ---
 

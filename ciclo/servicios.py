@@ -1,7 +1,9 @@
 import logging
-from decimal import Decimal
+from datetime import date
+from decimal import Decimal, ROUND_HALF_UP
 
 from django.db import connection, transaction
+from django.utils import timezone
 
 from cartera.archivo_plano import fecha_exigibilidad
 from config.bitacora import registrar_bitacora, tolerar_fallo_bitacora
@@ -1668,6 +1670,21 @@ def _contar_novedades_pendientes():
         return cursor.fetchone()[0]
 
 
+def _proximo_corte():
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "WITH ultimo AS ("
+            "SELECT MAX(FECHA_CORTE) AS FECHA_CORTE FROM NEXOVOLT.NV_CORTE "
+            "WHERE ESTADO IN ('ENVIADO', 'ENVIADO_CON_INCONSISTENCIAS')"
+            ") SELECT CASE "
+            "WHEN FECHA_CORTE IS NULL OR FECHA_CORTE < LAST_DAY(SYSDATE) "
+            "THEN LAST_DAY(SYSDATE) "
+            "ELSE LAST_DAY(ADD_MONTHS(FECHA_CORTE, 1)) END FROM ultimo"
+        )
+        fila = cursor.fetchone()
+    return fecha_str(fila[0]) if fila and fila[0] else None
+
+
 def obtener_panel_resumen():
     from cartera.servicios import listar_archivos
     from parametros.servicios import datos_entidad
@@ -1676,7 +1693,6 @@ def obtener_panel_resumen():
     en_reclamo = _contar_en_reclamo()
     novedades_pendientes = _contar_novedades_pendientes()
     entidad_con_marcador = datos_entidad()["con_marcador"]
-    kpis = _obtener_kpis_dashboard(ultimo_corte)
 
     if ultimo_corte is None:
         return {
@@ -1688,7 +1704,10 @@ def obtener_panel_resumen():
             "novedades_pendientes": novedades_pendientes,
             "con_dos_o_mas_cuotas": 0,
             "entidad_con_marcador": entidad_con_marcador,
-            **kpis,
+            "avisos_pendientes": 0,
+            "proximo_corte": _proximo_corte(),
+            "deudores_alto_riesgo": 0,
+            "revision_juridica_pendiente": 0,
         }
 
     with connection.cursor() as cursor:
@@ -1699,122 +1718,270 @@ def obtener_panel_resumen():
         row = cursor.fetchone()
     fecha_ultimo_ciclo = fecha_str(row[0]) if row else None
 
-    total_obligaciones = kpis["total_obligaciones"]
-    distribucion = [
-        {"estado_tu": estado["estado"], "cantidad": estado["cantidad"]}
-        for estado in kpis["por_estado"]
-    ]
-
     with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT rd.ESTADO_TU, COUNT(*) "
+            "FROM NEXOVOLT.NV_REPORTE_DETALLE rd "
+            "WHERE rd.CORTE_ID = %s "
+            "GROUP BY rd.ESTADO_TU ORDER BY rd.ESTADO_TU",
+            [ultimo_corte],
+        )
+        estados = cursor.fetchall()
         cursor.execute(
             "SELECT COUNT(*) FROM NEXOVOLT.NV_REPORTE_DETALLE "
             "WHERE CORTE_ID = %s AND NVL(CUOTAS_MORA, 0) >= 2 "
             "AND ESTADO_TU NOT IN ('02', '07')",
             [ultimo_corte],
         )
-        con_dos_o_mas_cuotas = cursor.fetchone()[0]
+        con_dos_o_mas_cuotas = cursor.fetchone()[0] or 0
+
+    from ciclo.cumplimiento import cumplimiento_corte
+
+    filas_cumplimiento = cumplimiento_corte(ultimo_corte)
+    avisos_pendientes = sum(
+        1 for obligacion in filas_cumplimiento
+        if obligacion["en_mora"]
+        and not obligacion["reportada_en_negativo"]
+        and obligacion["situacion_aviso"] != "A_TIEMPO"
+    )
+    revision_juridica_pendiente = sum(
+        1 for obligacion in filas_cumplimiento
+        if obligacion["retencion"] == "REVISION_JURIDICA"
+    )
 
     archivos = listar_archivos()
     ultimo_archivo = archivos[0] if archivos else None
 
     return {
         "fecha_ultimo_ciclo": fecha_ultimo_ciclo,
-        "total_obligaciones": total_obligaciones,
-        "distribucion": distribucion,
+        "total_obligaciones": sum(cantidad for _, cantidad in estados),
+        "distribucion": [
+            {"estado_tu": estado, "cantidad": cantidad}
+            for estado, cantidad in estados
+        ],
         "ultimo_archivo": ultimo_archivo,
         "en_reclamo": en_reclamo,
         "novedades_pendientes": novedades_pendientes,
         "con_dos_o_mas_cuotas": con_dos_o_mas_cuotas,
         "entidad_con_marcador": entidad_con_marcador,
-        **kpis,
+        "avisos_pendientes": avisos_pendientes,
+        "proximo_corte": _proximo_corte(),
+        "deudores_alto_riesgo": 0,
+        "revision_juridica_pendiente": revision_juridica_pendiente,
     }
 
 
-def _obtener_kpis_dashboard(corte_id):
-    """Calcula los indicadores de RF38 para el último corte y los últimos seis meses."""
-    from config.estados_tu import nombre_estado
+_CONDICIONES_RANGO_MORA = {
+    "todas": None,
+    "al_dia": "NVL(rd.VALOR_MORA, 0) <= 0",
+    "1-29": "NVL(rd.DIAS_MORA, 0) BETWEEN 1 AND 29",
+    "30-89": "NVL(rd.DIAS_MORA, 0) BETWEEN 30 AND 89",
+    "90-179": "NVL(rd.DIAS_MORA, 0) BETWEEN 90 AND 179",
+    "180-359": "NVL(rd.DIAS_MORA, 0) BETWEEN 180 AND 359",
+    "360+": "NVL(rd.DIAS_MORA, 0) >= 360",
+}
+_TRAMOS_EDAD_MORA = ("AL_DIA", "00", "01", "02", "03", "04-05", "06-11", "12-13", "14")
+_ESTADOS_CORTES_ENVIADOS = "('ENVIADO', 'ENVIADO_CON_INCONSISTENCIAS')"
 
+
+def _meses_antes(fecha, meses):
+    indice = fecha.year * 12 + fecha.month - 1 - meses
+    return date(indice // 12, indice % 12 + 1, 1)
+
+
+def _condicion_rango_mora(rango):
+    if rango not in _CONDICIONES_RANGO_MORA:
+        raise ValueError(f"Rango de mora no válido: {rango}")
+    return _CONDICIONES_RANGO_MORA[rango] or "1 = 1"
+
+
+def _expresion_tramo_edad_mora():
+    edad = "NVL(rd.EDAD_MORA, '00')"
+    return (
+        "CASE WHEN NVL(rd.VALOR_MORA, 0) <= 0 THEN 'AL_DIA' "
+        f"WHEN {edad} IN ('04', '05') THEN '04-05' "
+        f"WHEN {edad} BETWEEN '06' AND '11' THEN '06-11' "
+        f"WHEN {edad} IN ('12', '13') THEN '12-13' "
+        f"ELSE {edad} END"
+    )
+
+
+def _entero(valor):
+    return int(valor or 0)
+
+
+def obtener_dashboard(desde=None, hasta=None, rango_mora="todas", orden="monto"):
+    """Calcula el dashboard contractual sobre cortes enviados y detalle Oracle."""
+    hasta = hasta or timezone.localdate()
+    desde = desde or _meses_antes(hasta, 5)
+    if desde > hasta:
+        raise ValueError("desde debe ser igual o anterior a hasta.")
+
+    condicion = _condicion_rango_mora(rango_mora)
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT c.CORTE_ID, c.FECHA_CORTE FROM NEXOVOLT.NV_CORTE c "
+            f"WHERE c.ESTADO IN {_ESTADOS_CORTES_ENVIADOS} "
+            "AND c.FECHA_CORTE BETWEEN %s AND %s "
+            "ORDER BY c.FECHA_CORTE, c.CORTE_ID",
+            [desde, hasta],
+        )
+        filas_cortes = cursor.fetchall()
+
+    cortes = [
+        {"corte_id": int(corte_id), "fecha_corte": fecha_str(fecha)}
+        for corte_id, fecha in filas_cortes
+    ]
+    corte_actual = filas_cortes[-1] if filas_cortes else None
+    fecha_corte = fecha_str(corte_actual[1]) if corte_actual else None
+    indicadores = {
+        "obligaciones": 0,
+        "saldo": 0,
+        "valor_mora": 0,
+        "porcentaje_mora": 0.0,
+    }
     por_estado = []
-    notificaciones_pendientes = 0
-    if corte_id is not None:
+    por_edad_mora = [
+        {"tramo": tramo, "cantidad": 0, "valor_mora": 0}
+        for tramo in _TRAMOS_EDAD_MORA
+    ]
+    ranking = []
+
+    if corte_actual is not None:
+        corte_id = corte_actual[0]
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT COUNT(*), SUM(NVL(rd.VALOR_SALDO, 0)), "
+                "SUM(NVL(rd.VALOR_MORA, 0)) "
+                "FROM NEXOVOLT.NV_REPORTE_DETALLE rd "
+                "WHERE rd.CORTE_ID = %s AND " + condicion,
+                [corte_id],
+            )
+            total, saldo, valor_mora = cursor.fetchone()
+        saldo = _entero(saldo)
+        valor_mora = _entero(valor_mora)
+        porcentaje = (
+            (Decimal(valor_mora) * 100 / saldo).quantize(
+                Decimal("0.1"), rounding=ROUND_HALF_UP
+            )
+            if saldo
+            else Decimal("0.0")
+        )
+        indicadores = {
+            "obligaciones": _entero(total),
+            "saldo": saldo,
+            "valor_mora": valor_mora,
+            "porcentaje_mora": float(porcentaje),
+        }
+
         with connection.cursor() as cursor:
             cursor.execute(
                 "SELECT rd.ESTADO_TU, COUNT(*), SUM(NVL(rd.VALOR_SALDO, 0)) "
                 "FROM NEXOVOLT.NV_REPORTE_DETALLE rd "
-                "WHERE rd.CORTE_ID = %s "
-                "GROUP BY rd.ESTADO_TU ORDER BY rd.ESTADO_TU",
+                "WHERE rd.CORTE_ID = %s AND " + condicion +
+                " GROUP BY rd.ESTADO_TU ORDER BY rd.ESTADO_TU",
                 [corte_id],
             )
-            filas_estado = cursor.fetchall()
+            estados = cursor.fetchall()
         por_estado = [
             {
                 "estado": estado,
                 "label": nombre_estado(estado),
-                "cantidad": cantidad,
-                "monto_total": monto or Decimal("0"),
+                "cantidad": _entero(cantidad),
+                "monto_total": _entero(monto),
             }
-            for estado, cantidad, monto in filas_estado
+            for estado, cantidad, monto in estados
         ]
+
+        expresion_tramo = _expresion_tramo_edad_mora()
         with connection.cursor() as cursor:
             cursor.execute(
-                "SELECT COUNT(*) "
+                "SELECT " + expresion_tramo + ", COUNT(*), SUM(NVL(rd.VALOR_MORA, 0)) "
                 "FROM NEXOVOLT.NV_REPORTE_DETALLE rd "
-                "WHERE rd.CORTE_ID = %s AND NVL(rd.VALOR_MORA, 0) > 0 "
-                "AND rd.ESTADO_TU NOT IN ('02', '07') "
-                "AND rd.PRIMER_REPORTE = 'S' "
-                "AND NOT EXISTS ("
-                "SELECT 1 FROM NEXOVOLT.NV_AVISO_PREVIO a "
-                "WHERE a.OBLIGACION_ID = rd.OBLIGACION_ID "
-                "AND a.ESTADO IN ('ENVIADO', 'ENTREGADO'))",
+                "WHERE rd.CORTE_ID = %s AND " + condicion +
+                " GROUP BY " + expresion_tramo + " ORDER BY 1",
                 [corte_id],
             )
-            notificaciones_pendientes = cursor.fetchone()[0] or 0
+            agregados_tramos = {
+                tramo: (_entero(cantidad), _entero(mora))
+                for tramo, cantidad, mora in cursor.fetchall()
+            }
+        por_edad_mora = [
+            {
+                "tramo": tramo,
+                "cantidad": agregados_tramos.get(tramo, (0, 0))[0],
+                "valor_mora": agregados_tramos.get(tramo, (0, 0))[1],
+            }
+            for tramo in _TRAMOS_EDAD_MORA
+        ]
+
+        orden_sql = (
+            "SUM(NVL(rd.VALOR_MORA, 0)) DESC"
+            if orden == "monto"
+            else "MAX(NVL(rd.DIAS_MORA, 0)) DESC"
+        )
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT rd.NOMBRE_TITULAR, rd.NUMERO_IDENTIFICACION, COUNT(*), "
+                "SUM(NVL(rd.VALOR_SALDO, 0)), SUM(NVL(rd.VALOR_MORA, 0)), "
+                "MAX(NVL(rd.DIAS_MORA, 0)) "
+                "FROM NEXOVOLT.NV_REPORTE_DETALLE rd "
+                "WHERE rd.CORTE_ID = %s AND " + condicion +
+                " GROUP BY rd.CLIENTE_ID, rd.NOMBRE_TITULAR, rd.NUMERO_IDENTIFICACION "
+                "ORDER BY " + orden_sql + ", rd.NOMBRE_TITULAR, rd.CLIENTE_ID "
+                "FETCH FIRST 8 ROWS ONLY",
+                [corte_id],
+            )
+            filas_ranking = cursor.fetchall()
+        ranking = [
+            {
+                "nombre_deudor": nombre,
+                "numero_identificacion": enmascarar_identificacion(identificacion),
+                "obligaciones": _entero(cantidad),
+                "saldo": _entero(saldo_deudor),
+                "valor_mora": _entero(mora),
+                "dias_mora": _entero(dias),
+            }
+            for nombre, identificacion, cantidad, saldo_deudor, mora, dias in filas_ranking
+        ]
 
     with connection.cursor() as cursor:
         cursor.execute(
-            "WITH meses AS ("
-            "SELECT ADD_MONTHS(TRUNC(SYSDATE, 'MM'), 1 - LEVEL) AS MES "
-            "FROM DUAL CONNECT BY LEVEL <= 6"
-            "), cortes_mes AS ("
-            "SELECT c.CORTE_ID, TRUNC(c.FECHA_CORTE, 'MM') AS MES, "
-            "ROW_NUMBER() OVER (PARTITION BY TRUNC(c.FECHA_CORTE, 'MM') "
-            "ORDER BY c.FECHA_CORTE DESC, c.CORTE_ID DESC) AS POSICION "
-            "FROM NEXOVOLT.NV_CORTE c "
-            "WHERE c.ESTADO IN ('ENVIADO', 'ENVIADO_CON_INCONSISTENCIAS') "
-            "AND c.FECHA_CORTE >= ADD_MONTHS(TRUNC(SYSDATE, 'MM'), -5) "
-            "AND c.FECHA_CORTE < ADD_MONTHS(TRUNC(SYSDATE, 'MM'), 1)"
-            "), mora_mes AS ("
-            "SELECT cm.MES, "
-            "COUNT(CASE WHEN NVL(rd.VALOR_MORA, 0) > 0 "
-            "AND rd.ESTADO_TU NOT IN ('02', '07') THEN 1 END) AS CANTIDAD_EN_MORA, "
+            "SELECT TO_CHAR(c.FECHA_CORTE, 'YYYY-MM-DD'), "
             "SUM(CASE WHEN NVL(rd.VALOR_MORA, 0) > 0 "
-            "AND rd.ESTADO_TU NOT IN ('02', '07') "
-            "THEN NVL(rd.VALOR_MORA, 0) ELSE 0 END) AS MONTO_MORA "
-            "FROM cortes_mes cm "
+            "THEN NVL(rd.VALOR_MORA, 0) ELSE 0 END), "
+            "SUM(NVL(rd.VALOR_SALDO, 0)), COUNT(rd.OBLIGACION_ID) "
+            "FROM NEXOVOLT.NV_CORTE c "
             "LEFT JOIN NEXOVOLT.NV_REPORTE_DETALLE rd "
-            "ON rd.CORTE_ID = cm.CORTE_ID "
-            "WHERE cm.POSICION = 1 "
-            "GROUP BY cm.MES"
-            ") "
-            "SELECT TO_CHAR(m.MES, 'YYYY-MM'), "
-            "NVL(mm.CANTIDAD_EN_MORA, 0), NVL(mm.MONTO_MORA, 0) "
-            "FROM meses m LEFT JOIN mora_mes mm ON mm.MES = m.MES "
-            "ORDER BY m.MES"
+            "ON rd.CORTE_ID = c.CORTE_ID AND " + condicion + " "
+            f"WHERE c.ESTADO IN {_ESTADOS_CORTES_ENVIADOS} "
+            "AND c.FECHA_CORTE BETWEEN %s AND %s "
+            "GROUP BY c.CORTE_ID, c.FECHA_CORTE "
+            "ORDER BY c.FECHA_CORTE, c.CORTE_ID",
+            [desde, hasta],
         )
-        mora_mensual = [
+        evolucion = [
             {
-                "mes": mes,
-                "cantidad_en_mora": cantidad or 0,
-                "monto_mora": monto or Decimal("0"),
+                "fecha_corte": fecha,
+                "valor_mora": _entero(mora),
+                "saldo": _entero(saldo),
+                "obligaciones": _entero(cantidad),
             }
-            for mes, cantidad, monto in cursor.fetchall()
+            for fecha, mora, saldo, cantidad in cursor.fetchall()
         ]
 
     return {
-        "total_obligaciones": sum(estado["cantidad"] for estado in por_estado),
+        "fecha_corte": fecha_corte,
+        "cortes": cortes,
+        "desde": fecha_str(desde),
+        "hasta": fecha_str(hasta),
+        "rango_mora": rango_mora,
+        "orden": orden,
+        "indicadores": indicadores,
         "por_estado": por_estado,
-        "mora_mensual": mora_mensual,
-        "notificaciones_pendientes": notificaciones_pendientes,
+        "por_edad_mora": por_edad_mora,
+        "evolucion": evolucion,
+        "ranking": ranking,
     }
 
 

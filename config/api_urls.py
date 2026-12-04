@@ -15,6 +15,7 @@ from parametros.views import (
 from cartera.views import ArchivoViewSet, ExtraccionViewSet
 from ciclo.views import (
     CicloViewSet,
+    DashboardView,
     MatrizEstadosView,
     ObligacionesViewSet,
     PanelView,
@@ -78,4 +79,5 @@ urlpatterns = [
     ),
     path("catalogos/<str:nombre>/", CatalogoView.as_view(), name="catalogo"),
     path("panel/resumen/", PanelView.as_view(), name="panel-resumen"),
+    path("dashboard/", DashboardView.as_view(), name="dashboard"),
 ] + router.urls
