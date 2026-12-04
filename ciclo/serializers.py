@@ -20,6 +20,37 @@ class CicloCreateSerializer(serializers.Serializer):
         return value
 
 
+class DashboardFiltrosSerializer(serializers.Serializer):
+    desde = serializers.DateField(required=False)
+    hasta = serializers.DateField(required=False)
+    rango_mora = serializers.ChoiceField(
+        choices=(
+            "todas",
+            "al_dia",
+            "1-29",
+            "30-89",
+            "90-179",
+            "180-359",
+            "360+",
+        ),
+        default="todas",
+        error_messages={"invalid_choice": "Elige un rango de mora válido."},
+    )
+    orden = serializers.ChoiceField(
+        choices=("monto", "dias"),
+        default="monto",
+        error_messages={"invalid_choice": "Elige monto o días."},
+    )
+
+    def validate(self, attrs):
+        desde, hasta = attrs.get("desde"), attrs.get("hasta")
+        if desde is not None and hasta is not None and desde > hasta:
+            raise serializers.ValidationError(
+                {"hasta": ["Debe ser igual o posterior a desde."]}
+            )
+        return attrs
+
+
 class ReglaAplicadaSerializer(serializers.Serializer):
     rf = serializers.CharField()
     texto = serializers.CharField()

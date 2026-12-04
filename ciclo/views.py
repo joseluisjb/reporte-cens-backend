@@ -12,6 +12,7 @@ from ciclo.serializers import (
     CicloCreateSerializer,
     CicloResumenSerializer,
     CicloDetalleSerializer,
+    DashboardFiltrosSerializer,
     MatrizEstadosSerializer,
     ObligacionResumenSerializer,
     ObligacionDetalleSerializer,
@@ -198,7 +199,17 @@ class PanelView(APIView):
     permission_classes = [EsAnalista]
 
     def get(self, request):
-        return Response(servicios.obtener_panel_resumen())
+        try:
+            resumen = servicios.obtener_panel_resumen()
+        except (
+            score_servicios.ParametrosScoreNoEncontrados,
+            score_servicios.ParametrosScoreInvalidos,
+        ):
+            return Response(
+                {"detail": "No hay parámetros válidos para calcular el score de riesgo."},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+        return Response(resumen)
 
 
 class ScoreView(APIView):
@@ -222,6 +233,16 @@ class ScoreView(APIView):
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
         return Response(ScoreCarteraSerializer(resultado).data)
+
+
+class DashboardView(APIView):
+    permission_classes = [EsAnalista]
+
+    def get(self, request):
+        serializer = DashboardFiltrosSerializer(data=request.query_params)
+        serializer.is_valid(raise_exception=True)
+        filtros = serializer.validated_data
+        return Response(servicios.obtener_dashboard(**filtros))
 
 
 class ReportesComplementariosViewSet(viewsets.ViewSet):

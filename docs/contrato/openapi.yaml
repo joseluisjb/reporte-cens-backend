@@ -3504,6 +3504,53 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorDetail' }
 
+  /dashboard/:
+    get:
+      tags: [Panel]
+      summary: Consultar indicadores y evolución de cartera (RF38)
+      description: |
+        Consolida indicadores, cortes, distribución por estado y edad de mora, evolución y un
+        ranking de hasta ocho deudores. Solo consulta cortes enviados. Los montos son enteros y la
+        identificación de cada deudor está enmascarada. Los filtros `desde`, `hasta`, `rango_mora`
+        y `orden` se validan por campo.
+      operationId: dashboard
+      x-roles: [Analista de Cartera]
+      parameters:
+        - name: desde
+          in: query
+          required: false
+          schema: { type: string, format: date }
+          description: Fecha inicial del período de cortes. Por defecto, inicio del mes de hace cinco meses.
+        - name: hasta
+          in: query
+          required: false
+          schema: { type: string, format: date }
+          description: Fecha final del período. Por defecto, fecha actual.
+        - name: rango_mora
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [todas, al_dia, 1-29, 30-89, 90-179, 180-359, 360+]
+            default: todas
+        - name: orden
+          in: query
+          required: false
+          schema: { type: string, enum: [monto, dias], default: monto }
+      responses:
+        '200':
+          description: Indicadores y series para el dashboard.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Dashboard' }
+        '400':
+          description: Filtro de fecha, mora u orden inválido.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorCampos' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
   /panel/resumen/:
     get:
       tags: [Panel]
@@ -3511,8 +3558,9 @@ paths:
       description: |
         Lo que muestra el panel del Analista: distribución de la cartera por estado, último archivo
         para TransUnion, reclamos abiertos, novedades pendientes, obligaciones abiertas con 2 o más
-        cuotas en mora y si la entidad lleva marcador. El Administrador no ve estas tarjetas (y
-        recibe `403`). *Propuesta.*
+        cuotas en mora, avisos que no cumplen el plazo, próximo corte, deudores de alto riesgo y
+        obligaciones pendientes de revisión jurídica. El Administrador no ve estas tarjetas (y
+        recibe `403`).
       operationId: panelResumen
       x-roles: [Analista de Cartera]
       responses:
@@ -3553,6 +3601,15 @@ paths:
                 novedades_pendientes: 2
                 con_dos_o_mas_cuotas: 5
                 entidad_con_marcador: true
+                avisos_pendientes: 1
+                proximo_corte: '2026-10-31'
+                deudores_alto_riesgo: 0
+                revision_juridica_pendiente: 2
+        '503':
+          description: No hay parámetros válidos para calcular el score de riesgo.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorDetail' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
 
@@ -4890,7 +4947,7 @@ components:
         codigo_sucursal: { type: string, pattern: '^[A-Z0-9]{6}$' }
     PanelResumen:
       type: object
-      required: [fecha_ultimo_ciclo, total_obligaciones, distribucion, ultimo_archivo, en_reclamo, novedades_pendientes, con_dos_o_mas_cuotas, entidad_con_marcador]
+      required: [fecha_ultimo_ciclo, total_obligaciones, distribucion, ultimo_archivo, en_reclamo, novedades_pendientes, con_dos_o_mas_cuotas, entidad_con_marcador, avisos_pendientes, proximo_corte, deudores_alto_riesgo, revision_juridica_pendiente]
       properties:
         fecha_ultimo_ciclo: { type: string, format: date, nullable: true }
         total_obligaciones: { type: integer, minimum: 0 }
@@ -4900,3 +4957,80 @@ components:
         novedades_pendientes: { type: integer, minimum: 0 }
         con_dos_o_mas_cuotas: { type: integer, minimum: 0, description: Obligaciones abiertas con 2 o más cuotas en mora (RF19). }
         entidad_con_marcador: { type: boolean }
+        avisos_pendientes: { type: integer, minimum: 0 }
+        proximo_corte: { type: string, format: date, nullable: true }
+        deudores_alto_riesgo: { type: integer, minimum: 0 }
+        revision_juridica_pendiente: { type: integer, minimum: 0 }
+    Dashboard:
+      type: object
+      required: [fecha_corte, cortes, desde, hasta, rango_mora, orden, indicadores, por_estado, por_edad_mora, evolucion, ranking]
+      properties:
+        fecha_corte: { type: string, format: date, nullable: true }
+        cortes:
+          type: array
+          items: { $ref: '#/components/schemas/DashboardCorte' }
+        desde: { type: string, format: date }
+        hasta: { type: string, format: date }
+        rango_mora: { type: string, enum: [todas, al_dia, 1-29, 30-89, 90-179, 180-359, 360+] }
+        orden: { type: string, enum: [monto, dias] }
+        indicadores: { $ref: '#/components/schemas/DashboardIndicadores' }
+        por_estado:
+          type: array
+          items: { $ref: '#/components/schemas/DashboardEstado' }
+        por_edad_mora:
+          type: array
+          items: { $ref: '#/components/schemas/DashboardEdadMora' }
+        evolucion:
+          type: array
+          items: { $ref: '#/components/schemas/DashboardEvolucion' }
+        ranking:
+          type: array
+          maxItems: 8
+          items: { $ref: '#/components/schemas/DashboardDeudor' }
+    DashboardCorte:
+      type: object
+      required: [corte_id, fecha_corte]
+      properties:
+        corte_id: { type: integer }
+        fecha_corte: { type: string, format: date }
+    DashboardIndicadores:
+      type: object
+      required: [obligaciones, saldo, valor_mora, porcentaje_mora]
+      properties:
+        obligaciones: { type: integer, minimum: 0 }
+        saldo: { type: integer, minimum: 0 }
+        valor_mora: { type: integer, minimum: 0 }
+        porcentaje_mora: { type: number, minimum: 0, multipleOf: 0.1 }
+    DashboardEstado:
+      type: object
+      required: [estado, label, cantidad, monto_total]
+      properties:
+        estado: { type: string }
+        label: { type: string }
+        cantidad: { type: integer, minimum: 0 }
+        monto_total: { type: integer, minimum: 0 }
+    DashboardEdadMora:
+      type: object
+      required: [tramo, cantidad, valor_mora]
+      properties:
+        tramo: { type: string, enum: [AL_DIA, '00', '01', '02', '03', 04-05, 06-11, 12-13, '14'] }
+        cantidad: { type: integer, minimum: 0 }
+        valor_mora: { type: integer, minimum: 0 }
+    DashboardEvolucion:
+      type: object
+      required: [fecha_corte, valor_mora, saldo, obligaciones]
+      properties:
+        fecha_corte: { type: string, format: date }
+        valor_mora: { type: integer, minimum: 0 }
+        saldo: { type: integer, minimum: 0 }
+        obligaciones: { type: integer, minimum: 0 }
+    DashboardDeudor:
+      type: object
+      required: [nombre_deudor, numero_identificacion, obligaciones, saldo, valor_mora, dias_mora]
+      properties:
+        nombre_deudor: { type: string }
+        numero_identificacion: { type: string, pattern: '^\*{6}\d{4}$' }
+        obligaciones: { type: integer, minimum: 0 }
+        saldo: { type: integer, minimum: 0 }
+        valor_mora: { type: integer, minimum: 0 }
+        dias_mora: { type: integer, minimum: 0 }

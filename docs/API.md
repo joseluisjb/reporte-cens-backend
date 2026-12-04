@@ -71,6 +71,29 @@ Verifica disponibilidad del servidor. No requiere autenticación.
 {"estado": "ok"}
 ```
 
+### Panel (RF38, RF39)
+
+#### GET /api/panel/resumen/
+
+Conserva las tarjetas del panel y agrega `avisos_pendientes`, `proximo_corte`,
+`deudores_alto_riesgo` y `revision_juridica_pendiente`. Los avisos pendientes se cuentan con la
+misma situación de `ciclo/cumplimiento.py` usada por la consulta y el archivo; un aviso enviado
+fuera de plazo no se considera cumplido. `deudores_alto_riesgo` se calcula con el score vigente
+sobre el último corte enviado; si faltan parámetros válidos, el endpoint responde `503`.
+**Rol requerido**: `ANALISTA_CARTERA`.
+
+#### GET /api/dashboard/
+
+Calcula con SQL directo sobre Oracle los indicadores, cortes disponibles, distribución por estado y
+edad de mora, evolución por corte y ranking de hasta ocho deudores. Acepta `desde` y `hasta`
+(`AAAA-MM-DD`), `rango_mora` (`todas`, `al_dia`, `1-29`, `30-89`, `90-179`, `180-359`, `360+`) y
+`orden` (`monto` o `dias`). Por defecto usa los últimos seis meses, todas las edades y orden por
+monto. Los valores monetarios se entregan como enteros y las identificaciones del ranking van
+enmascaradas.
+
+**Rol requerido**: `ANALISTA_CARTERA` · **Errores**: `400` con errores por campo si alguna fecha,
+rango u orden no es válido, o si `desde` es posterior a `hasta`.
+
 ---
 
 ### Autenticación (RF25, RF26, RF29)
