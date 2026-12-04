@@ -1,3 +1,4 @@
+import hashlib
 import re
 from datetime import date
 from django.db import connection, transaction, IntegrityError
@@ -65,6 +66,14 @@ class FechaAnteriorAlUltimoEnviado(Exception):
 
 
 class NumeroDuplicado(Exception):
+    pass
+
+
+class SinRespaldo(Exception):
+    """El último archivo del corte no tiene copia de respaldo."""
+
+
+class RespaldoNoEncontrado(Exception):
     pass
 
 
@@ -832,6 +841,13 @@ def registrar_envio(corte_id, fecha_envio=None):
         raise SinArchivo()
     if archivo[1] != "S":
         raise ArchivoNoApto()
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT COUNT(*) FROM NEXOVOLT.NV_RESPALDO_ARCHIVO WHERE ARCHIVO_ID = %s",
+            [archivo[0]],
+        )
+        if cursor.fetchone()[0] == 0:
+            raise SinRespaldo()
 
     with transaction.atomic(), connection.cursor() as cursor:
         cursor.execute(
@@ -1306,8 +1322,22 @@ _SQL_ARCHIVO = (
     "SELECT a.ARCHIVO_ID, a.CORTE_ID, c.FECHA_CORTE, a.NOMBRE, a.TIPO_REPORTE, "
     "a.FECHA_GENERACION, a.USUARIO_ID, a.N_REGISTROS, a.N_EXCLUIDAS, a.SALDO_TOTAL, "
     "a.APTO_ENVIO, a.ENVIADO, a.FECHA_ENVIO, c.ESTADO, "
-    "(SELECT COUNT(*) FROM NEXOVOLT.NV_CARGUE_RESULTADO r WHERE r.ARCHIVO_ID = a.ARCHIVO_ID) "
-    "FROM NEXOVOLT.NV_ARCHIVO a JOIN NEXOVOLT.NV_CORTE c ON c.CORTE_ID = a.CORTE_ID "
+    "(SELECT COUNT(*) FROM NEXOVOLT.NV_CARGUE_RESULTADO cr WHERE cr.ARCHIVO_ID = a.ARCHIVO_ID), "
+    "r.RESPALDO_ID, r.HASH_SHA256, r.TAMANO_BYTES, r.FECHA_RESPALDO, r.OBLIGACIONES_FUENTE "
+    "FROM NEXOVOLT.NV_ARCHIVO a "
+    "JOIN NEXOVOLT.NV_CORTE c ON c.CORTE_ID = a.CORTE_ID "
+    "LEFT JOIN (SELECT RESPALDO_ID, ARCHIVO_ID, HASH_SHA256, TAMANO_BYTES, "
+    "FECHA_RESPALDO, OBLIGACIONES_FUENTE, "
+    "ROW_NUMBER() OVER (PARTITION BY ARCHIVO_ID ORDER BY RESPALDO_ID DESC) rn "
+    "FROM NEXOVOLT.NV_RESPALDO_ARCHIVO) r ON r.ARCHIVO_ID = a.ARCHIVO_ID AND r.rn = 1 "
+)
+_SQL_RESPALDO = (
+    "SELECT r.RESPALDO_ID, r.ARCHIVO_ID, a.NOMBRE, a.CORTE_ID, c.FECHA_CORTE, "
+    "r.FECHA_RESPALDO, r.USUARIO_ID, r.OBLIGACIONES_FUENTE, r.PAGOS_FUENTE, "
+    "r.TAMANO_BYTES, r.HASH_SHA256, r.VERIFICADO_EN, r.INTEGRO, a.ENVIADO "
+    "FROM NEXOVOLT.NV_RESPALDO_ARCHIVO r "
+    "JOIN NEXOVOLT.NV_ARCHIVO a ON a.ARCHIVO_ID = r.ARCHIVO_ID "
+    "JOIN NEXOVOLT.NV_CORTE c ON c.CORTE_ID = a.CORTE_ID "
 )
 
 
@@ -1378,7 +1408,8 @@ def _completar_reestructuraciones(filas):
 
 def _fila_a_archivo(fila, nombres, longitud_tipo2):
     (archivo_id, corte_id, fecha_corte, nombre, tipo_reporte, fecha_gen, usuario_id,
-     n_registros, n_excluidas, saldo, apto, enviado, fecha_envio, estado, n_cargues) = fila
+     n_registros, n_excluidas, saldo, apto, enviado, fecha_envio, estado, n_cargues,
+     respaldo_id, hash_sha256, tamano_bytes, fecha_respaldo, obligaciones_fuente) = fila
     return {
         "id": archivo_id,
         "corte_id": corte_id,
@@ -1388,6 +1419,7 @@ def _fila_a_archivo(fila, nombres, longitud_tipo2):
         "fecha_generacion": timestamp_str(fecha_gen),
         "generado_por": nombres.get(usuario_id),
         "n_registros": n_registros,
+        "n_retenidas": (obligaciones_fuente - n_registros) if obligaciones_fuente is not None else None,
         "total_registros": n_registros + 2,
         "n_excluidas": n_excluidas,
         "saldo_total": int(saldo),
@@ -1398,6 +1430,12 @@ def _fila_a_archivo(fila, nombres, longitud_tipo2):
         "fecha_envio": fecha_str(fecha_envio),
         "estado_corte": estado,
         "tiene_resultados": n_cargues > 0,
+        "respaldo": {
+            "id": respaldo_id,
+            "hash_sha256": hash_sha256,
+            "tamano_bytes": tamano_bytes,
+            "fecha_respaldo": timestamp_str(fecha_respaldo),
+        } if respaldo_id is not None else None,
     }
 
 
@@ -1419,6 +1457,40 @@ def listar_archivos(corte_id=None, archivo_id=None):
     nombres = dict(Usuario.objects.filter(pk__in=ids).values_list("pk", "nombre")) if ids else {}
     longitud = _longitud_tipo2()
     return [_fila_a_archivo(f, nombres, longitud) for f in filas]
+
+
+def _fila_a_respaldo(fila, nombres):
+    (respaldo_id, archivo_id, nombre, corte_id, fecha_corte, fecha_respaldo, usuario_id,
+     obligaciones_fuente, pagos_fuente, tamano_bytes, hash_sha256, verificado_en, integro,
+     archivo_enviado) = fila
+    return {
+        "id": respaldo_id,
+        "archivo_id": archivo_id,
+        "nombre_archivo": f"{nombre}.txt",
+        "corte_id": corte_id,
+        "fecha_corte": fecha_str(fecha_corte),
+        "fecha_respaldo": timestamp_str(fecha_respaldo),
+        "usuario": nombres.get(usuario_id),
+        "obligaciones_fuente": obligaciones_fuente,
+        "pagos": pagos_fuente,
+        "tamano_bytes": tamano_bytes,
+        "hash_sha256": hash_sha256,
+        "verificado_en": timestamp_str(verificado_en),
+        "integro": (integro == "S") if integro is not None else None,
+        "archivo_enviado": archivo_enviado == "S",
+    }
+
+
+def listar_respaldos(respaldo_id=None):
+    donde, params = "", []
+    if respaldo_id is not None:
+        donde, params = "WHERE r.RESPALDO_ID = %s ", [respaldo_id]
+    with connection.cursor() as cursor:
+        cursor.execute(_SQL_RESPALDO + donde + "ORDER BY r.RESPALDO_ID DESC", params)
+        filas = cursor.fetchall()
+    ids = {f[6] for f in filas if f[6] is not None}
+    nombres = dict(Usuario.objects.filter(pk__in=ids).values_list("pk", "nombre")) if ids else {}
+    return [_fila_a_respaldo(f, nombres) for f in filas]
 
 
 def generar_archivo(corte_id, usuario=None):
@@ -1470,6 +1542,15 @@ def generar_archivo(corte_id, usuario=None):
     nombre = f"{entidad['prefijo_archivo']}{fecha_corte:%Y%m%d}"
     apto = "N" if entidad["con_marcador"] else "S"
     saldo = sum(int(f["VALOR_SALDO"] or 0) for f in reportadas)
+    obligaciones_fuente = len([f for f in filas if f["ELIMINADA"] != "S"])
+    hash_sha256 = hashlib.sha256(contenido).hexdigest()
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT COUNT(*) FROM NEXOVOLT.NV_REPORTE_DETALLE "
+            "WHERE CORTE_ID = %s AND NVL(VALOR_REAL_PAGADO, 0) > 0",
+            [corte_id],
+        )
+        pagos_fuente = cursor.fetchone()[0]
     with transaction.atomic():
         with connection.cursor() as cursor:
             cursor.execute("SELECT NEXOVOLT.SEQ_NV_ARCHIVO.NEXTVAL FROM DUAL")
@@ -1481,6 +1562,17 @@ def generar_archivo(corte_id, usuario=None):
                 [archivo_id, corte_id, nombre, ahora_para_bd(), getattr(usuario, "pk", None),
                  cabecera["tipo_reporte"], len(reportadas), len(filas) - len(reportadas), saldo,
                  apto, _Blob(contenido)],
+            )
+            cursor.execute("SELECT NEXOVOLT.SEQ_NV_RESPALDO_ARCHIVO.NEXTVAL FROM DUAL")
+            respaldo_id = cursor.fetchone()[0]
+            cursor.execute(
+                "INSERT INTO NEXOVOLT.NV_RESPALDO_ARCHIVO "
+                "(RESPALDO_ID, ARCHIVO_ID, CORTE_ID, CONTENIDO, HASH_SHA256, TAMANO_BYTES, "
+                "OBLIGACIONES_FUENTE, PAGOS_FUENTE, FECHA_RESPALDO, USUARIO_ID) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                [respaldo_id, archivo_id, corte_id, _Blob(contenido), hash_sha256,
+                 len(contenido), obligaciones_fuente, pagos_fuente, ahora_para_bd(),
+                 getattr(usuario, "pk", None)],
             )
     return listar_archivos(archivo_id=archivo_id)[0]
 
@@ -1498,3 +1590,47 @@ def contenido_archivo(archivo_id):
     if hasattr(contenido, "read"):
         contenido = contenido.read()
     return nombre, bytes(contenido or b"")
+
+
+def contenido_respaldo(respaldo_id):
+    """(hash_sha256, nombre, bytes) de la copia de respaldo."""
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT r.HASH_SHA256, r.CONTENIDO, a.NOMBRE "
+            "FROM NEXOVOLT.NV_RESPALDO_ARCHIVO r "
+            "JOIN NEXOVOLT.NV_ARCHIVO a ON a.ARCHIVO_ID = r.ARCHIVO_ID "
+            "WHERE r.RESPALDO_ID = %s",
+            [respaldo_id],
+        )
+        row = cursor.fetchone()
+    if row is None:
+        raise RespaldoNoEncontrado()
+    hash_sha256, contenido, nombre = row
+    if hasattr(contenido, "read"):
+        contenido = contenido.read()
+    return hash_sha256, nombre, bytes(contenido or b"")
+
+
+def verificar_respaldo(respaldo_id):
+    """Recalcula el SHA-256 del contenido y actualiza INTEGRO/VERIFICADO_EN."""
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT HASH_SHA256, CONTENIDO FROM NEXOVOLT.NV_RESPALDO_ARCHIVO "
+            "WHERE RESPALDO_ID = %s",
+            [respaldo_id],
+        )
+        row = cursor.fetchone()
+    if row is None:
+        raise RespaldoNoEncontrado()
+    hash_original, contenido = row
+    if hasattr(contenido, "read"):
+        contenido = contenido.read()
+    hash_actual = hashlib.sha256(bytes(contenido or b"")).hexdigest()
+    integro = "S" if hash_actual == hash_original else "N"
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "UPDATE NEXOVOLT.NV_RESPALDO_ARCHIVO SET VERIFICADO_EN = %s, INTEGRO = %s "
+            "WHERE RESPALDO_ID = %s",
+            [ahora_para_bd(), integro, respaldo_id],
+        )
+    return listar_respaldos(respaldo_id=respaldo_id)[0]

@@ -670,6 +670,7 @@ def test_registrar_envio_usa_hoy_sin_fecha():
     mock_cursor.fetchone.side_effect = [
         ("VALIDADO", date(2026, 9, 30)),
         (7, "S"),  # último archivo del corte, apto para envío (0.9)
+        (1,),      # tiene respaldo (RF34)
         (1, "2026-09-30", "ENVIADO", None, 5, None, None, 0, None),
     ]
     with patch("cartera.servicios.connection", mock_conn),          patch("cartera.servicios.transaction.atomic", _noop_atomic):
@@ -1071,6 +1072,7 @@ def test_rf13_registrar_envio_marca_cierre_definitivo_en_02():
     mock_cursor.fetchone.side_effect = [
         ("VALIDADO", date(2026, 9, 30)),
         (7, "S"),  # último archivo del corte, apto para envío (0.9)
+        (1,),      # tiene respaldo (RF34)
         (1, "2026-09-30", "ENVIADO", None, 5, None, None, 0, None),
     ]
     sqls = []
@@ -1134,6 +1136,7 @@ def test_rf16_registrar_envio_marca_cierre_definitivo_en_07():
     mock_cursor.fetchone.side_effect = [
         ("VALIDADO", date(2026, 9, 30)),
         (7, "S"),  # último archivo del corte, apto para envío (0.9)
+        (1,),      # tiene respaldo (RF34)
         (1, "2026-09-30", "ENVIADO", None, 5, None, None, 0, None),
     ]
     sqls = []
@@ -1156,6 +1159,7 @@ def test_rf16_registrar_envio_cubre_02_y_07_en_una_sola_sentencia():
     mock_cursor.fetchone.side_effect = [
         ("VALIDADO", date(2026, 9, 30)),
         (7, "S"),  # último archivo del corte, apto para envío (0.9)
+        (1,),      # tiene respaldo (RF34)
         (1, "2026-09-30", "ENVIADO", None, 5, None, None, 0, None),
     ]
     sqls = []

@@ -15,7 +15,7 @@ from parametros.views import (
     SimularScoreView,
     HistorialScoreView,
 )
-from cartera.views import ArchivoViewSet, ExtraccionViewSet
+from cartera.views import ArchivoViewSet, ExtraccionViewSet, RespaldosViewSet
 from ciclo.views import (
     AvisosPreviosViewSet,
     CicloViewSet,
@@ -50,6 +50,7 @@ router.register("conceptos", ConceptoViewSet, basename="concepto")
 router.register("grupos-conceptos", GrupoConceptoViewSet, basename="grupo-concepto")
 router.register("extracciones", ExtraccionViewSet, basename="extraccion")
 router.register("archivos", ArchivoViewSet, basename="archivo")
+router.register("respaldos", RespaldosViewSet, basename="respaldo")
 router.register("ciclos", CicloViewSet, basename="ciclo")
 router.register("obligaciones", ObligacionesViewSet, basename="obligacion")
 router.register("avisos-previos", AvisosPreviosViewSet, basename="aviso-previo")
