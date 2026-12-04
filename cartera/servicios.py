@@ -55,6 +55,14 @@ class ArchivoNoApto(Exception):
     """El último archivo del corte no es apto para envío (RF57)."""
 
 
+class SinRespaldo(Exception):
+    """El último archivo del corte todavía no tiene respaldo verificable."""
+
+
+class RespaldoNoEncontrado(Exception):
+    pass
+
+
 class CorteConErroresCorrectivos(Exception):
     def __init__(self, errores):
         self.errores = errores
@@ -833,6 +841,15 @@ def registrar_envio(corte_id, fecha_envio=None):
     if archivo[1] != "S":
         raise ArchivoNoApto()
 
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT COUNT(*) FROM NEXOVOLT.NV_RESPALDO_ARCHIVO WHERE ARCHIVO_ID = %s",
+            [archivo[0]],
+        )
+        tiene_respaldo = cursor.fetchone()[0] > 0
+    if not tiene_respaldo:
+        raise SinRespaldo()
+
     with transaction.atomic(), connection.cursor() as cursor:
         cursor.execute(
             "UPDATE NEXOVOLT.NV_ARCHIVO SET ENVIADO = 'S', FECHA_ENVIO = %s WHERE ARCHIVO_ID = %s",
@@ -1376,7 +1393,7 @@ def _completar_reestructuraciones(filas):
     return filas
 
 
-def _fila_a_archivo(fila, nombres, longitud_tipo2):
+def _fila_a_archivo(fila, nombres, longitud_tipo2, respaldo=None):
     (archivo_id, corte_id, fecha_corte, nombre, tipo_reporte, fecha_gen, usuario_id,
      n_registros, n_excluidas, saldo, apto, enviado, fecha_envio, estado, n_cargues) = fila
     return {
@@ -1398,12 +1415,55 @@ def _fila_a_archivo(fila, nombres, longitud_tipo2):
         "fecha_envio": fecha_str(fecha_envio),
         "estado_corte": estado,
         "tiene_resultados": n_cargues > 0,
+        "respaldo": respaldo,
+    }
+
+
+def _fila_a_respaldo(fila, nombres):
+    (respaldo_id, archivo_id, corte_id, nombre_archivo, fecha_corte, fecha_respaldo,
+     hash_sha256, tamano_bytes, obligaciones_fuente, pagos_fuente, usuario_id,
+     verificado_en, integro, archivo_enviado) = fila
+    return {
+        "id": respaldo_id,
+        "archivo_id": archivo_id,
+        "corte_id": corte_id,
+        "nombre_archivo": nombre_archivo,
+        "fecha_corte": fecha_str(fecha_corte),
+        "fecha_respaldo": timestamp_str(fecha_respaldo),
+        "hash_sha256": hash_sha256.strip(),
+        "tamano_bytes": int(tamano_bytes),
+        "obligaciones_fuente": int(obligaciones_fuente),
+        "pagos_fuente": int(pagos_fuente),
+        "usuario": nombres.get(usuario_id),
+        "verificado_en": timestamp_str(verificado_en),
+        "integro": None if integro is None else integro == "S",
+        "archivo_enviado": archivo_enviado == "S",
     }
 
 
 def _longitud_tipo2():
     valor = _parametros(["LONGITUD_REGISTRO_TIPO2"]).get("LONGITUD_REGISTRO_TIPO2")
     return int(valor) if valor else LONGITUD_TIPO2_MANUAL
+
+
+def _contar_pagos_fuente(corte_id):
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT COUNT(*) "
+            "FROM SAC.CLI_PAGOS p "
+            "JOIN NEXOVOLT.NV_CORTE c ON c.CORTE_ID = %s "
+            "WHERE p.FECHA_PAGO BETWEEN "
+            "TO_NUMBER(TO_CHAR(TRUNC(c.FECHA_CORTE, 'MM'), 'J')) "
+            "AND TO_NUMBER(TO_CHAR(c.FECHA_CORTE, 'J')) "
+            "AND EXISTS ("
+            "SELECT 1 FROM NEXOVOLT.NV_REPORTE_DETALLE rd "
+            "JOIN NEXOVOLT.NV_OBLIGACION o ON o.OBLIGACION_ID = rd.OBLIGACION_ID "
+            "WHERE rd.CORTE_ID = c.CORTE_ID "
+            "AND o.CLIENTE_ID = p.CLIENTE_ID "
+            "AND o.NUMERO_PROCESO = p.NUMERO_PROCESO)",
+            [corte_id],
+        )
+        return int(cursor.fetchone()[0] or 0)
 
 
 def listar_archivos(corte_id=None, archivo_id=None):
@@ -1417,8 +1477,119 @@ def listar_archivos(corte_id=None, archivo_id=None):
         filas = cursor.fetchall()
     ids = {f[6] for f in filas if f[6] is not None}
     nombres = dict(Usuario.objects.filter(pk__in=ids).values_list("pk", "nombre")) if ids else {}
+    respaldos = _respaldos_por_archivo({f[0] for f in filas})
     longitud = _longitud_tipo2()
-    return [_fila_a_archivo(f, nombres, longitud) for f in filas]
+    return [
+        _fila_a_archivo(f, nombres, longitud, respaldos.get(f[0]))
+        for f in filas
+    ]
+
+
+_SQL_RESPALDOS = (
+    "SELECT r.RESPALDO_ID, r.ARCHIVO_ID, r.CORTE_ID, a.NOMBRE, c.FECHA_CORTE, "
+    "r.FECHA_RESPALDO, r.HASH_SHA256, r.TAMANO_BYTES, r.OBLIGACIONES_FUENTE, "
+    "r.PAGOS_FUENTE, r.USUARIO_ID, r.VERIFICADO_EN, r.INTEGRO, a.ENVIADO "
+    "FROM NEXOVOLT.NV_RESPALDO_ARCHIVO r "
+    "JOIN NEXOVOLT.NV_ARCHIVO a ON a.ARCHIVO_ID = r.ARCHIVO_ID "
+    "JOIN NEXOVOLT.NV_CORTE c ON c.CORTE_ID = r.CORTE_ID "
+)
+
+
+def _respaldos_por_archivo(archivo_ids):
+    if not archivo_ids:
+        return {}
+    marcadores = ", ".join(["%s"] * len(archivo_ids))
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT RESPALDO_ID, ARCHIVO_ID, CORTE_ID, NOMBRE, FECHA_CORTE, "
+            "FECHA_RESPALDO, HASH_SHA256, TAMANO_BYTES, OBLIGACIONES_FUENTE, "
+            "PAGOS_FUENTE, USUARIO_ID, VERIFICADO_EN, INTEGRO, ENVIADO "
+            "FROM (SELECT r.RESPALDO_ID, r.ARCHIVO_ID, r.CORTE_ID, a.NOMBRE, "
+            "c.FECHA_CORTE, r.FECHA_RESPALDO, r.HASH_SHA256, r.TAMANO_BYTES, "
+            "r.OBLIGACIONES_FUENTE, r.PAGOS_FUENTE, r.USUARIO_ID, r.VERIFICADO_EN, "
+            "r.INTEGRO, a.ENVIADO, ROW_NUMBER() OVER (PARTITION BY r.ARCHIVO_ID "
+            "ORDER BY r.FECHA_RESPALDO DESC, r.RESPALDO_ID DESC) AS POSICION "
+            "FROM NEXOVOLT.NV_RESPALDO_ARCHIVO r "
+            "JOIN NEXOVOLT.NV_ARCHIVO a ON a.ARCHIVO_ID = r.ARCHIVO_ID "
+            "JOIN NEXOVOLT.NV_CORTE c ON c.CORTE_ID = r.CORTE_ID "
+            f"WHERE r.ARCHIVO_ID IN ({marcadores})) WHERE POSICION = 1",
+            sorted(archivo_ids),
+        )
+        filas = cursor.fetchall()
+    usuario_ids = {f[10] for f in filas if f[10] is not None}
+    nombres = dict(Usuario.objects.filter(pk__in=usuario_ids).values_list("pk", "nombre")) \
+        if usuario_ids else {}
+    resultado = {}
+    for fila in filas:
+        respaldo = _fila_a_respaldo(fila, nombres)
+        archivo_id = respaldo.pop("archivo_id")
+        respaldo.pop("corte_id")
+        respaldo.pop("nombre_archivo")
+        respaldo.pop("fecha_corte")
+        respaldo.pop("archivo_enviado")
+        resultado[archivo_id] = respaldo
+    return resultado
+
+
+def listar_respaldos():
+    with connection.cursor() as cursor:
+        cursor.execute(_SQL_RESPALDOS + "ORDER BY r.FECHA_RESPALDO DESC, r.RESPALDO_ID DESC")
+        filas = cursor.fetchall()
+    usuario_ids = {f[10] for f in filas if f[10] is not None}
+    nombres = dict(Usuario.objects.filter(pk__in=usuario_ids).values_list("pk", "nombre")) \
+        if usuario_ids else {}
+    return [_fila_a_respaldo(fila, nombres) for fila in filas]
+
+
+def verificar_respaldo(respaldo_id, usuario=None):
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT HASH_SHA256, CONTENIDO FROM NEXOVOLT.NV_RESPALDO_ARCHIVO "
+            "WHERE RESPALDO_ID = %s",
+            [respaldo_id],
+        )
+        fila = cursor.fetchone()
+    if fila is None:
+        raise RespaldoNoEncontrado()
+    contenido = fila[1].read() if hasattr(fila[1], "read") else fila[1]
+    contenido = bytes(contenido or b"")
+    integro = hashlib.sha256(contenido).hexdigest() == fila[0].strip().lower()
+    verificado_en = ahora_para_bd()
+    with transaction.atomic(), connection.cursor() as cursor:
+        cursor.execute(
+            "UPDATE NEXOVOLT.NV_RESPALDO_ARCHIVO "
+            "SET VERIFICADO_EN = %s, INTEGRO = %s WHERE RESPALDO_ID = %s",
+            [verificado_en, "S" if integro else "N", respaldo_id],
+        )
+    with tolerar_fallo_bitacora("RESPALDO_VERIFICADO"):
+        registrar_bitacora(
+            "RESPALDO_VERIFICADO",
+            "NV_RESPALDO_ARCHIVO",
+            str(respaldo_id),
+            f"Integridad {'correcta' if integro else 'incorrecta'}",
+            usuario=usuario,
+        )
+    return {
+        "id": respaldo_id,
+        "verificado_en": timestamp_str(verificado_en),
+        "integro": integro,
+    }
+
+
+def contenido_respaldo(respaldo_id):
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT a.NOMBRE, r.CONTENIDO, r.HASH_SHA256 "
+            "FROM NEXOVOLT.NV_RESPALDO_ARCHIVO r "
+            "JOIN NEXOVOLT.NV_ARCHIVO a ON a.ARCHIVO_ID = r.ARCHIVO_ID "
+            "WHERE r.RESPALDO_ID = %s",
+            [respaldo_id],
+        )
+        fila = cursor.fetchone()
+    if fila is None:
+        raise RespaldoNoEncontrado()
+    contenido = fila[1].read() if hasattr(fila[1], "read") else fila[1]
+    return fila[0], bytes(contenido or b""), fila[2].strip()
 
 
 def generar_archivo(corte_id, usuario=None):
@@ -1451,6 +1622,7 @@ def generar_archivo(corte_id, usuario=None):
     }
     filas = _completar_reestructuraciones(_leer_obligaciones_archivo(corte_id))
     reportadas = [f for f in filas if f["ELIMINADA"] != "S"]
+    pagos_fuente = _contar_pagos_fuente(corte_id)
     contenido, errores = armar_archivo(
         cabecera, reportadas, int(params.get("DIVISOR_VALORES") or 1000), _longitud_tipo2()
     )
@@ -1478,11 +1650,11 @@ def generar_archivo(corte_id, usuario=None):
                 "INSERT INTO NEXOVOLT.NV_RESPALDO_ARCHIVO "
                 "(RESPALDO_ID, ARCHIVO_ID, CORTE_ID, CONTENIDO, HASH_SHA256, TAMANO_BYTES, "
                 "OBLIGACIONES_FUENTE, PAGOS_FUENTE, USUARIO_ID) "
-                "VALUES (%s, %s, %s, %s, %s, %s, %s, 0, %s)",
+                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
                 [
                     respaldo_id, archivo_id, corte_id, _Blob(contenido),
-                    hashlib.sha256(contenido).hexdigest(), len(contenido), len(reportadas),
-                    getattr(usuario, "pk", None),
+                    hashlib.sha256(contenido).hexdigest(), len(contenido), len(filas),
+                    pagos_fuente, getattr(usuario, "pk", None),
                 ],
             )
     return listar_archivos(archivo_id=archivo_id)[0]

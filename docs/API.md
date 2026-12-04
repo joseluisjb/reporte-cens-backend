@@ -762,7 +762,7 @@ Registra el envío a TransUnion y pasa el corte a ENVIADO. El archivo se carga m
 
 - `400 Bad Request` — `fecha_envio` futura; o `fecha_envio` anterior a `fecha_corte`
 - `404 Not Found` — corte no encontrado
-- `409 Conflict` — corte no está en VALIDADO; o no tiene archivo generado (`code: sin_archivo`); o su último archivo no es apto para envío (`code: archivo_no_apto`). Al registrar, ese archivo queda con `enviado: true` y su `fecha_envio`.
+- `409 Conflict` — corte no está en VALIDADO; o no tiene archivo generado (`code: sin_archivo`); o su último archivo no es apto para envío (`code: archivo_no_apto`); o no tiene respaldo (`code: sin_respaldo`). Al registrar, ese archivo queda con `enviado: true` y su `fecha_envio`.
 
 ---
 
@@ -774,7 +774,7 @@ Genera el archivo del corte `VALIDADO` con la estructura del Manual v34 (págs. 
 
 **Rol requerido**: `ANALISTA_CARTERA`, `ADMINISTRADOR`
 
-**Respuesta 201**: objeto `Archivo` del contrato (`id`, `corte_id`, `fecha_corte`, `nombre`, `tipo_reporte`, `fecha_generacion`, `generado_por`, `n_registros`, `total_registros`, `n_excluidas`, `saldo_total`, `longitud_registro_tipo2`, `apto_envio`, `motivo_no_apto`, `enviado`, `fecha_envio`, `estado_corte`, `tiene_resultados`).
+**Respuesta 201**: objeto `Archivo` del contrato (`id`, `corte_id`, `fecha_corte`, `nombre`, `tipo_reporte`, `fecha_generacion`, `generado_por`, `n_registros`, `total_registros`, `n_excluidas`, `saldo_total`, `longitud_registro_tipo2`, `apto_envio`, `motivo_no_apto`, `enviado`, `fecha_envio`, `estado_corte`, `tiene_resultados`, `respaldo`). `respaldo` contiene los metadatos de su copia en Oracle; es `null` para archivos anteriores a esta función.
 
 **Errores**
 
@@ -796,6 +796,24 @@ El contenido tal cual se carga en STRANSFER (`text/plain; charset=windows-1252`,
 **Rol requerido**: `ANALISTA_CARTERA`, `ADMINISTRADOR`
 
 **Errores**: `404` si el archivo no existe.
+
+#### GET /api/respaldos/
+
+Lista los respaldos del más reciente al más antiguo. Incluye nombre del archivo, fecha del corte y de respaldo, usuario, huella SHA-256, tamaño, conteos de obligaciones y pagos fuente, resultado de verificación y si el archivo fue enviado.
+
+**Rol requerido**: `ANALISTA_CARTERA`, `ADMINISTRADOR`
+
+#### POST /api/respaldos/{id}/verificar/
+
+Recalcula SHA-256 con los bytes almacenados en el BLOB, persiste `verificado_en` e `integro` (`true` si coincide con la huella registrada) y registra la acción en auditoría.
+
+**Rol requerido**: `ANALISTA_CARTERA`, `ADMINISTRADOR` · **Errores**: `404` si el respaldo no existe.
+
+#### GET /api/respaldos/{id}/descarga/
+
+Descarga byte a byte la copia guardada, con `Content-Disposition: attachment; filename="<nombre>.txt"` y `X-Hash-SHA256`.
+
+**Rol requerido**: `ANALISTA_CARTERA`, `ADMINISTRADOR` · **Errores**: `404` si el respaldo no existe.
 
 ---
 

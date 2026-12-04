@@ -12,7 +12,7 @@ from parametros.views import (
     HomologacionEstadosView,
     HomologacionEstadoView,
 )
-from cartera.views import ArchivoViewSet, ExtraccionViewSet
+from cartera.views import ArchivoViewSet, ExtraccionViewSet, RespaldoViewSet
 from ciclo.views import (
     CicloViewSet,
     MatrizEstadosView,
@@ -42,6 +42,7 @@ router.register("conceptos", ConceptoViewSet, basename="concepto")
 router.register("grupos-conceptos", GrupoConceptoViewSet, basename="grupo-concepto")
 router.register("extracciones", ExtraccionViewSet, basename="extraccion")
 router.register("archivos", ArchivoViewSet, basename="archivo")
+router.register("respaldos", RespaldoViewSet, basename="respaldo")
 router.register("ciclos", CicloViewSet, basename="ciclo")
 router.register("obligaciones", ObligacionesViewSet, basename="obligacion")
 router.register("historial/reportes", ReporteViewSet, basename="historial-reporte")

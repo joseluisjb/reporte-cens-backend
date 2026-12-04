@@ -202,7 +202,7 @@ def test_reestructuraciones_protege_contra_ciclos():
 def test_generar_archivo_completa_45_y_46_desde_nv_refinanciacion():
     conexion, cursor = MagicMock(), MagicMock()
     conexion.cursor.return_value.__enter__.return_value = cursor
-    cursor.fetchone.side_effect = [("VALIDADO", FECHA_CORTE), (5,), (6,)]
+    cursor.fetchone.side_effect = [("VALIDADO", FECHA_CORTE), (4,), (5,), (6,)]
     cursor.fetchall.return_value = [(1, 2, "07")]
     parametros = {"CODIGO_PAQUETE": "11", "TIPO_REPORTE": "01",
                   "CATEGORIA_SERVICIO": "04", "DIVISOR_VALORES": "1000"}
@@ -277,7 +277,7 @@ def _entidad(tipo, codigo):
 def _generar(estado="VALIDADO", entidad=None, obligaciones=None):
     conexion, cursor = MagicMock(), MagicMock()
     conexion.cursor.return_value.__enter__.return_value = cursor
-    cursor.fetchone.side_effect = [(estado, FECHA_CORTE), (5,), (6,)]
+    cursor.fetchone.side_effect = [(estado, FECHA_CORTE), (4,), (5,), (6,)]
     cursor.fetchall.return_value = []  # NV_REFINANCIACION (RF18): sin vínculos
     parametros = {"CODIGO_PAQUETE": "11", "TIPO_REPORTE": "01",
                   "CATEGORIA_SERVICIO": "04", "DIVISOR_VALORES": "1000"}
@@ -321,6 +321,7 @@ def test_generar_archivo_guarda_respaldo_con_hash_y_bytes_identicos():
     contenido = params[10].datos
     assert respaldo.args[1][3].datos == contenido
     assert respaldo.args[1][4] == hashlib.sha256(contenido).hexdigest()
+    assert respaldo.args[1][6:8] == [9, 4]
 
 
 def test_corte_en_borrador_no_genera_archivo():

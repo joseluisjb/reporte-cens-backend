@@ -1170,8 +1170,9 @@ paths:
         el backend.
 
         **0.9 (propuesta, RF20, RF54, RF57):** exige que el corte tenga un archivo generado
-        (`POST /extracciones/{id}/archivo/`) y que el último sea **apto para envío**; si no, responde `409`.
-        El archivo queda con `enviado: true` y su `fecha_envio`. Los roles no cambian.
+        (`POST /extracciones/{id}/archivo/`), que el último sea **apto para envío** y que tenga un
+        respaldo (`GET /respaldos/`); si no, responde `409`. El archivo queda con `enviado: true` y su
+        `fecha_envio`. Los roles no cambian.
       operationId: extraccionesRegistrarEnvio
       x-roles: [Analista de Cartera, Administrador]
       parameters:
@@ -1223,7 +1224,7 @@ paths:
               schema: { $ref: '#/components/schemas/ErrorDetail' }
               example: { detail: 'Corte no encontrado.' }
         '409':
-          description: El corte no está en `VALIDADO`, no tiene archivo o su archivo no es apto para envío (0.9).
+          description: El corte no está en `VALIDADO`, no tiene archivo, el archivo no es apto o no tiene respaldo.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorDetail' }
@@ -1237,6 +1238,9 @@ paths:
                 no_apto:
                   summary: Archivo no apto para envío (0.9)
                   value: { detail: 'El archivo no es apto para envío: faltan los datos de la entidad ante TransUnion.', code: archivo_no_apto }
+                sin_respaldo:
+                  summary: El archivo no tiene respaldo
+                  value: { detail: 'El archivo no tiene un respaldo asociado.', code: sin_respaldo }
 
   # ───────────────────────── Historial (RF6, RF8) ─────────────────────────
   /historial/reportes/:
@@ -2584,6 +2588,79 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorDetail' }
               example: { detail: 'Archivo no encontrado.' }
+
+  /respaldos/:
+    get:
+      tags: [Reporte a TransUnion]
+      summary: Listar respaldos de archivos generados (RF34)
+      description: Lista del respaldo más reciente al más antiguo, con los metadatos y resultado de verificación.
+      operationId: respaldosList
+      x-roles: [Analista de Cartera, Administrador]
+      responses:
+        '200':
+          description: Respaldos disponibles.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Respaldo' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /respaldos/{id}/verificar/:
+    post:
+      tags: [Reporte a TransUnion]
+      summary: Verificar la integridad de un respaldo (RF34)
+      description: Recalcula SHA-256 sobre el BLOB, persiste el resultado y registra la acción en auditoría.
+      operationId: respaldosVerificar
+      x-roles: [Analista de Cartera, Administrador]
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Resultado de la verificación.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VerificacionRespaldo' }
+              example: { id: 8, verificado_en: '2026-10-01T11:00:00-05:00', integro: true }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404':
+          description: El respaldo no existe.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorDetail' }
+              example: { detail: 'Respaldo no encontrado.' }
+
+  /respaldos/{id}/descarga/:
+    get:
+      tags: [Reporte a TransUnion]
+      summary: Descargar la copia del archivo respaldado (RF34)
+      description: Descarga el contenido byte a byte y devuelve la huella SHA-256 en `X-Hash-SHA256`.
+      operationId: respaldosDescarga
+      x-roles: [Analista de Cartera, Administrador]
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: El respaldo.
+          headers:
+            Content-Disposition:
+              schema: { type: string }
+              description: 'attachment; filename="SSRXXXXXX20260930.txt"'
+            X-Hash-SHA256:
+              schema: { type: string, pattern: '^[0-9a-f]{64}$' }
+          content:
+            text/plain:
+              schema: { type: string, format: binary }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404':
+          description: El respaldo no existe.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorDetail' }
+              example: { detail: 'Respaldo no encontrado.' }
 
   /archivos/{id}/resultados/:
     get:
@@ -4598,7 +4675,7 @@ components:
         resultados: { type: array, items: { $ref: '#/components/schemas/ResultadoValidacion' } }
     Archivo:
       type: object
-      required: [id, corte_id, fecha_corte, nombre, tipo_reporte, fecha_generacion, generado_por, n_registros, total_registros, n_excluidas, saldo_total, longitud_registro_tipo2, apto_envio, motivo_no_apto, enviado, fecha_envio, estado_corte, tiene_resultados]
+      required: [id, corte_id, fecha_corte, nombre, tipo_reporte, fecha_generacion, generado_por, n_registros, total_registros, n_excluidas, saldo_total, longitud_registro_tipo2, apto_envio, motivo_no_apto, enviado, fecha_envio, estado_corte, tiene_resultados, respaldo]
       description: Un archivo plano generado (`NV_ARCHIVO`).
       properties:
         id: { type: integer }
@@ -4619,6 +4696,47 @@ components:
         fecha_envio: { type: string, format: date, nullable: true }
         estado_corte: { $ref: '#/components/schemas/EstadoCorte' }
         tiene_resultados: { type: boolean, description: Si ya se cargaron los archivos de respuesta de TransUnion (RF54). }
+        respaldo: { $ref: '#/components/schemas/RespaldoArchivo' }
+    RespaldoArchivo:
+      type: object
+      nullable: true
+      description: Metadatos de la copia del archivo en Oracle; `null` en archivos antiguos sin respaldo.
+      required: [id, fecha_respaldo, hash_sha256, tamano_bytes, obligaciones_fuente, pagos_fuente, usuario, verificado_en, integro]
+      properties:
+        id: { type: integer }
+        fecha_respaldo: { type: string, format: date-time }
+        hash_sha256: { type: string, pattern: '^[0-9a-f]{64}$' }
+        tamano_bytes: { type: integer, minimum: 0 }
+        obligaciones_fuente: { type: integer, minimum: 0 }
+        pagos_fuente: { type: integer, minimum: 0 }
+        usuario: { type: string, nullable: true }
+        verificado_en: { type: string, format: date-time, nullable: true }
+        integro: { type: boolean, nullable: true }
+    Respaldo:
+      type: object
+      required: [id, archivo_id, corte_id, nombre_archivo, fecha_corte, fecha_respaldo, hash_sha256, tamano_bytes, obligaciones_fuente, pagos_fuente, usuario, verificado_en, integro, archivo_enviado]
+      properties:
+        id: { type: integer }
+        archivo_id: { type: integer }
+        corte_id: { type: integer }
+        nombre_archivo: { type: string }
+        fecha_corte: { type: string, format: date }
+        fecha_respaldo: { type: string, format: date-time }
+        hash_sha256: { type: string, pattern: '^[0-9a-f]{64}$' }
+        tamano_bytes: { type: integer, minimum: 0 }
+        obligaciones_fuente: { type: integer, minimum: 0 }
+        pagos_fuente: { type: integer, minimum: 0 }
+        usuario: { type: string, nullable: true }
+        verificado_en: { type: string, format: date-time, nullable: true }
+        integro: { type: boolean, nullable: true }
+        archivo_enviado: { type: boolean }
+    VerificacionRespaldo:
+      type: object
+      required: [id, verificado_en, integro]
+      properties:
+        id: { type: integer }
+        verificado_en: { type: string, format: date-time }
+        integro: { type: boolean }
     TipoArchivoResultado:
       type: string
       description: Archivos de respuesta del reporte mensual (Manual, p. 43). Desde la 0.9.4 no incluye los de reclamos (Reclamos Batch, p. 57).
