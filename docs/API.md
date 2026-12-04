@@ -770,7 +770,7 @@ Registra el envío a TransUnion y pasa el corte a ENVIADO. El archivo se carga m
 
 #### POST /api/extracciones/{id}/archivo/
 
-Genera el archivo del corte `VALIDADO` con la estructura del Manual v34 (págs. 44-52): registro tipo 1 (29), un tipo 2 por obligación (longitud del parámetro `LONGITUD_REGISTRO_TIPO2`, 930 por defecto) y tipo 9 (33). Windows-1252 y CRLF. Valores en miles con `a_miles` (al millar más cercano; un valor mayor a cero nunca da 0). Excluye las obligaciones eliminadas (`n_excluidas`). Si la entidad lleva marcador (RF57) se genera con `apto_envio: false`. Cada llamada crea una versión nueva.
+Genera el archivo del corte `VALIDADO` con la estructura del Manual v34 (págs. 44-52): registro tipo 1 (29), un tipo 2 por obligación (longitud del parámetro `LONGITUD_REGISTRO_TIPO2`, 930 por defecto) y tipo 9 (33). Windows-1252 y CRLF. Valores en miles con `a_miles` (al millar más cercano; un valor mayor a cero nunca da 0). Excluye las obligaciones eliminadas y las retenidas por `AVISO_PREVIO` o `REVISION_JURIDICA` (`n_excluidas`). Si la entidad lleva marcador (RF57) se genera con `apto_envio: false`. Cada llamada crea una versión nueva.
 
 **Rol requerido**: `ANALISTA_CARTERA`, `ADMINISTRADOR`
 
@@ -962,9 +962,40 @@ Archivos para TransUnion de los cortes en que está la obligación, del más rec
 
 #### GET /api/obligaciones/{id}/cumplimiento/
 
-Situación de la obligación en el último corte con ciclo: `en_mora`, `situacion_aviso` (`A_TIEMPO`, `FUERA_DE_PLAZO`, `REBOTADO`, `SIN_AVISO` o `null` si no está en mora), `puede_reportar_desde`, `alerta_juridica` (`PRIMER_REPORTE_TARDIO` a más de 18 meses de la exigibilidad sin reporte negativo previo, `DATO_CADUCADO` a 8 años o más), `concepto_juridico`, `retencion` (`AVISO_PREVIO`, `REVISION_JURIDICA` o `null`) y `avisos` con el contacto enmascarado. El plazo del aviso es el parámetro `PLAZO_AVISO_PREVIO` (20 días calendario si no existe). Lee `NV_AVISO_PREVIO` y `NV_CONCEPTO_JURIDICO` (`config/sql/28_hu_e_tablas.sql`). Las reglas están en `ciclo/cumplimiento.py`.
+Situación de la obligación en el último corte con ciclo: `en_mora`, `situacion_aviso` (`A_TIEMPO`, `FUERA_DE_PLAZO`, `REBOTADO`, `SIN_AVISO` o `null` si no está en mora), `puede_reportar_desde`, `alerta_juridica` (`PRIMER_REPORTE_TARDIO` a más de 18 meses de la exigibilidad sin reporte negativo previo, `DATO_CADUCADO` a 8 años o más), `concepto_juridico`, `retencion` (`AVISO_PREVIO`, `REVISION_JURIDICA` o `null`) y `avisos` con el contacto enmascarado. El plazo sale de `PLAZO_AVISO_PREVIO` (20 días calendario si no existe). Un aviso oportuno previo sigue contando aunque haya recordatorios posteriores. Lee `NV_AVISO_PREVIO` y `NV_CONCEPTO_JURIDICO` (`config/sql/28_hu_e_tablas.sql`).
 
-**Rol requerido**: `ANALISTA_CARTERA` · **Errores**: `404` si la obligación no existe.
+#### GET /api/avisos-previos/?fecha_corte=AAAA-MM-DD
+
+Lista las obligaciones en mora del corte y su `situacion_aviso`, `puede_reportar_desde`, `retencion` e `ingresa_en_corte` (financiación nueva). No tener aviso oportuno retiene esa obligación del archivo de ese corte, pero no bloquea la validación del corte completo.
+
+**Rol requerido**: `ANALISTA_CARTERA` · **Errores**: `400` si `fecha_corte` no es una fecha válida.
+
+#### POST /api/avisos-previos/
+
+Registra un aviso para `{ "numero_obligacion": "...", "medio": "CORREO|SMS|CARTA" }`. CORREO y SMS se envían por Apps Script; CARTA se registra manualmente con `fecha_entrega` obligatoria, no futura. Los contactos se leen en modo lectura de `SAC.CLIENTES` por `CLIENTE_ID` y se enmascaran en la respuesta. Devuelve `201` con el aviso (`id`, `numero_obligacion`, `fecha`, `medio`, `contacto`, `estado`).
+
+**Rol requerido**: `ANALISTA_CARTERA` · **Errores**: `404` si la obligación no existe; `409` si no está en mora o ya tiene un aviso vigente en los últimos 20 días calendario; `422` con `code: sin_contacto` si falta el contacto del medio; `502` con `code: servicio_notificaciones` si Apps Script no está configurado, falla o responde `ok: false`.
+
+#### POST /api/avisos-previos/masivo/
+
+Con `{ "fecha_corte": "AAAA-MM-DD" }`, envía por correo a las obligaciones `SIN_AVISO` de ese corte. Devuelve `{ "enviados": int, "numeros_obligacion": [...] }`.
+
+**Rol requerido**: `ANALISTA_CARTERA` · **Errores**: `422` si falta correo; `502` con `code: servicio_notificaciones` si Apps Script falla.
+
+#### GET /api/revision-juridica/
+
+Lista las obligaciones con alerta jurídica del último corte con ciclo, junto con la fecha de
+exigibilidad, la mora, el concepto más reciente y la retención actual.
+
+#### PUT /api/revision-juridica/{numero_obligacion}/
+
+Registra un concepto nuevo en `NV_CONCEPTO_JURIDICO`. El cuerpo requiere `decision`
+(`REPORTAR` o `NO_REPORTAR`), `referencia` y `fecha`; `observacion` es opcional. Se conserva el
+historial de conceptos: `REPORTAR` levanta la retención jurídica y `NO_REPORTAR` la conserva. La
+retención por aviso previo se evalúa de forma independiente.
+
+**Rol requerido**: `ANALISTA_CARTERA` · **Errores**: `400` por campos inválidos; `404` si la
+obligación no tiene una alerta jurídica en el corte actual.
 
 ---
 

@@ -211,6 +211,7 @@ def test_generar_archivo_completa_45_y_46_desde_nv_refinanciacion():
          patch("cartera.servicios._parametros", return_value=parametros), \
          patch("cartera.servicios._leer_obligaciones_archivo", return_value=obligaciones), \
          patch("parametros.servicios.datos_entidad", return_value=_entidad("001", "123")), \
+         patch("ciclo.cumplimiento.cumplimiento_corte", return_value=[]), \
          patch("cartera.servicios.listar_archivos", return_value=[{"id": 5}]):
         servicios.generar_archivo(2)
     consulta = next(
@@ -273,7 +274,7 @@ def _entidad(tipo, codigo):
     }
 
 
-def _generar(estado="VALIDADO", entidad=None, obligaciones=None):
+def _generar(estado="VALIDADO", entidad=None, obligaciones=None, retenidas=None):
     conexion, cursor = MagicMock(), MagicMock()
     conexion.cursor.return_value.__enter__.return_value = cursor
     cursor.fetchone.side_effect = [(estado, FECHA_CORTE), (5,)]
@@ -286,6 +287,13 @@ def _generar(estado="VALIDADO", entidad=None, obligaciones=None):
          patch("cartera.servicios._leer_obligaciones_archivo",
                return_value=obligaciones or [_obligacion(n) for n in range(1, 10)]), \
          patch("parametros.servicios.datos_entidad", return_value=entidad or _entidad("XXX", "XXX")), \
+         patch(
+             "ciclo.cumplimiento.cumplimiento_corte",
+             return_value=[
+                 {"obligacion_id": id_, "retencion": "AVISO_PREVIO"}
+                 for id_ in (retenidas or [])
+             ],
+         ), \
          patch("cartera.servicios.listar_archivos", return_value=[{"id": 5}]):
         servicios.generar_archivo(2)
     insert = next(c for c in cursor.execute.call_args_list if "INSERT INTO" in c.args[0])
@@ -308,6 +316,13 @@ def test_eliminadas_no_van_en_el_archivo_y_cuentan_como_excluidas():
     obligaciones = [_obligacion(1), _obligacion(2, ELIMINADA="S")]
     params = _generar(obligaciones=obligaciones)
     assert params[6:9] == [1, 1, 1_276_016]  # N_REGISTROS, N_EXCLUIDAS, SALDO_TOTAL en pesos
+    assert params[10].datos.count(b"\r\n") == 3
+
+
+def test_obligaciones_retenidas_no_van_en_el_archivo_y_se_cuentan_excluidas():
+    obligaciones = [_obligacion(1), _obligacion(2)]
+    params = _generar(obligaciones=obligaciones, retenidas=[2])
+    assert params[6:9] == [1, 1, 1_276_016]
     assert params[10].datos.count(b"\r\n") == 3
 
 

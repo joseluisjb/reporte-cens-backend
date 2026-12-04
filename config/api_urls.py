@@ -14,10 +14,13 @@ from parametros.views import (
 )
 from cartera.views import ArchivoViewSet, ExtraccionViewSet
 from ciclo.views import (
+    AvisosPreviosViewSet,
     CicloViewSet,
     MatrizEstadosView,
     ObligacionesViewSet,
     PanelView,
+    RevisionJuridicaDetalleView,
+    RevisionJuridicaView,
     ReportesComplementariosViewSet,
 )
 from novedades.views import EliminacionesViewSet, NovedadesViewSet
@@ -44,6 +47,7 @@ router.register("extracciones", ExtraccionViewSet, basename="extraccion")
 router.register("archivos", ArchivoViewSet, basename="archivo")
 router.register("ciclos", CicloViewSet, basename="ciclo")
 router.register("obligaciones", ObligacionesViewSet, basename="obligacion")
+router.register("avisos-previos", AvisosPreviosViewSet, basename="aviso-previo")
 router.register("historial/reportes", ReporteViewSet, basename="historial-reporte")
 router.register("historial/deudores", DeudorViewSet, basename="historial-deudor")
 router.register("novedades", NovedadesViewSet, basename="novedad")
@@ -77,5 +81,11 @@ urlpatterns = [
         name="homologacion-estado",
     ),
     path("catalogos/<str:nombre>/", CatalogoView.as_view(), name="catalogo"),
+    path("revision-juridica/", RevisionJuridicaView.as_view(), name="revision-juridica"),
+    path(
+        "revision-juridica/<path:numero_obligacion>/",
+        RevisionJuridicaDetalleView.as_view(),
+        name="revision-juridica-detalle",
+    ),
     path("panel/resumen/", PanelView.as_view(), name="panel-resumen"),
 ] + router.urls
