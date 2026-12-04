@@ -3469,6 +3469,41 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
 
   # ───────────────────────── Panel principal (pantalla 4) ─────────────────────────
+  /score/:
+    get:
+      tags: [Score]
+      summary: Consultar score de riesgo por deudor (RF40, contrato 0.11)
+      description: |
+        Calcula el score con hasta 12 meses de cortes enviados y los pesos de
+        `NV_PARAMETRO_SCORE`. No persiste los resultados. El listado se ordena de mayor a menor
+        score; las identificaciones se devuelven enmascaradas.
+      operationId: scoreCartera
+      x-roles: [Analista de Cartera]
+      parameters:
+        - name: nivel
+          in: query
+          required: false
+          schema: { type: string, enum: [ALTO, MEDIO, BAJO] }
+          description: Filtra los deudores por nivel de riesgo.
+      responses:
+        '200':
+          description: Score calculado para cada deudor.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ScoreCartera' }
+        '400':
+          description: Nivel no válido.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorCampos' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503':
+          description: No hay parámetros válidos para calcular el score.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorDetail' }
+
   /panel/resumen/:
     get:
       tags: [Panel]
@@ -3622,6 +3657,35 @@ components:
               value: { detail: 'El archivo Detalle_Inco_CSR_001_123_Correctivas_20260831.txt no tiene la estructura esperada (línea 3: no trae el registro tipo 2 con el código, la descripción y el tipo de la inconsistencia).', code: estructura_invalida }
 
   schemas:
+    ScoreCartera:
+      type: object
+      required: [fecha_corte, nivel, umbral, total, resultados]
+      properties:
+        fecha_corte: { type: string, format: date, nullable: true }
+        nivel: { type: string, enum: [ALTO, MEDIO, BAJO], nullable: true }
+        umbral: { type: integer, minimum: 1, maximum: 100 }
+        total: { type: integer, minimum: 0 }
+        resultados:
+          type: array
+          items: { $ref: '#/components/schemas/ScoreDeudor' }
+    ScoreDeudor:
+      type: object
+      required: [nombre_deudor, numero_identificacion, score, nivel, variables]
+      properties:
+        nombre_deudor: { type: string }
+        numero_identificacion: { type: string, description: Identificación enmascarada. }
+        score: { type: number, minimum: 0, maximum: 100 }
+        nivel: { type: string, enum: [ALTO, MEDIO, BAJO] }
+        variables: { $ref: '#/components/schemas/VariablesScore' }
+    VariablesScore:
+      type: object
+      required: [veces_en_mora, monto_promedio_adeudado, tendencia_cuotas, pagos_parciales]
+      properties:
+        veces_en_mora: { type: integer, minimum: 0, description: Meses con mora en los últimos 12 meses. }
+        monto_promedio_adeudado: { type: integer, minimum: 0, description: Saldo mensual promedio en pesos. }
+        tendencia_cuotas: { type: integer, minimum: -3, maximum: 3 }
+        pagos_parciales: { type: integer, minimum: 0, description: Meses con pago y mora restante. }
+
     # ── Errores ──
     ErrorDetail:
       type: object

@@ -19,6 +19,7 @@ from ciclo.views import (
     ObligacionesViewSet,
     PanelView,
     ReportesComplementariosViewSet,
+    ScoreView,
 )
 from novedades.views import EliminacionesViewSet, NovedadesViewSet
 from novedades.rectificaciones_views import RectificacionesViewSet
@@ -78,4 +79,5 @@ urlpatterns = [
     ),
     path("catalogos/<str:nombre>/", CatalogoView.as_view(), name="catalogo"),
     path("panel/resumen/", PanelView.as_view(), name="panel-resumen"),
+    path("score/", ScoreView.as_view(), name="score"),
 ] + router.urls

@@ -116,6 +116,29 @@ class ResumenObligacionesSerializer(serializers.Serializer):
     financiaciones_nuevas = FinanciacionNuevaSerializer(many=True)
 
 
+class VariablesScoreSerializer(serializers.Serializer):
+    veces_en_mora = serializers.IntegerField()
+    monto_promedio_adeudado = serializers.IntegerField()
+    tendencia_cuotas = serializers.IntegerField()
+    pagos_parciales = serializers.IntegerField()
+
+
+class DeudorScoreSerializer(serializers.Serializer):
+    nombre_deudor = serializers.CharField()
+    numero_identificacion = serializers.CharField()
+    score = serializers.DecimalField(max_digits=5, decimal_places=2, coerce_to_string=False)
+    nivel = serializers.ChoiceField(choices=("ALTO", "MEDIO", "BAJO"))
+    variables = VariablesScoreSerializer()
+
+
+class ScoreCarteraSerializer(serializers.Serializer):
+    fecha_corte = serializers.DateField(allow_null=True)
+    nivel = serializers.ChoiceField(choices=("ALTO", "MEDIO", "BAJO"), allow_null=True)
+    umbral = serializers.IntegerField()
+    total = serializers.IntegerField()
+    resultados = DeudorScoreSerializer(many=True)
+
+
 class ObligacionResumenSerializer(serializers.Serializer):
     obligacion_id = serializers.IntegerField()
     numero_obligacion = serializers.CharField()

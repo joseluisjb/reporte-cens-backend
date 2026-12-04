@@ -165,11 +165,27 @@ def _obligaciones_en_mora(corte_id):
     ]
 
 
-def _deudores_alto_riesgo(_corte_id):
-    # El score por deudor (RF40, cuatro variables) todavía no está en el backend: ciclo/score.py
-    # calcula el de la 0.10, por obligación. Hasta que exista, el reporte sale sin filas.
-    return [["Deudor", "NIT/CC", "Score", "Nivel", "Veces en mora", "Monto promedio", "Tendencia",
-             "Pagos parciales"]]
+def _deudores_alto_riesgo(corte_id):
+    from ciclo.score_servicios import obtener_score_cartera
+
+    cartera = obtener_score_cartera(nivel="ALTO", corte_id=corte_id)
+    return [
+        ["Deudor", "NIT/CC", "Score", "Nivel", "Veces en mora",
+         "Monto promedio adeudado", "Tendencia (cuotas)", "Pagos parciales"],
+        *[
+            [
+                deudor["nombre_deudor"],
+                deudor["numero_identificacion"],
+                deudor["score"],
+                deudor["nivel"],
+                deudor["variables"]["veces_en_mora"],
+                deudor["variables"]["monto_promedio_adeudado"],
+                deudor["variables"]["tendencia_cuotas"],
+                deudor["variables"]["pagos_parciales"],
+            ]
+            for deudor in cartera["resultados"]
+        ],
+    ]
 
 
 def _avisos_previos(_corte_id):

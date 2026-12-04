@@ -8,7 +8,6 @@ from config.formatos import fecha_str
 from config.paginacion import parsear_paginacion
 from usuarios.permisos import EsAnalista
 from ciclo import cumplimiento, reportes_complementarios, score_servicios, servicios
-from ciclo.score import DatoInvalido
 from ciclo.serializers import (
     CicloCreateSerializer,
     CicloResumenSerializer,
@@ -17,6 +16,7 @@ from ciclo.serializers import (
     ObligacionResumenSerializer,
     ObligacionDetalleSerializer,
     ResumenObligacionesSerializer,
+    ScoreCarteraSerializer,
 )
 
 
@@ -156,32 +156,6 @@ class ObligacionesViewSet(viewsets.ViewSet):
         except cumplimiento.ObligacionNoEncontrada:
             return Response(_NO_ENCONTRADA, status=status.HTTP_404_NOT_FOUND)
 
-    @action(detail=True, methods=["put"], url_path="score-riesgo")
-    def recalcular_score_riesgo(self, request, pk=None):
-        try:
-            return Response(
-                score_servicios.recalcular_score_obligacion(
-                    int(pk), usuario=request.user
-                )
-            )
-        except score_servicios.ScoreNoEncontrado:
-            return Response(_NO_ENCONTRADA, status=status.HTTP_404_NOT_FOUND)
-        except score_servicios.ScoreNoAplicable:
-            return Response(
-                {"detail": "No se calcula score para obligaciones cerradas o eliminadas."},
-                status=status.HTTP_409_CONFLICT,
-            )
-        except score_servicios.ParametrosScoreNoEncontrados:
-            return Response(
-                {"detail": "No hay parámetros configurados para calcular el score de riesgo."},
-                status=status.HTTP_503_SERVICE_UNAVAILABLE,
-            )
-        except DatoInvalido as exc:
-            return Response(
-                {"detail": f"No se puede calcular el score: {exc}"},
-                status=status.HTTP_409_CONFLICT,
-            )
-
     @action(detail=False, methods=["get"])
     def resumen(self, request):
         resultado = servicios.obtener_resumen_obligaciones()
@@ -227,6 +201,29 @@ class PanelView(APIView):
         return Response(servicios.obtener_panel_resumen())
 
 
+class ScoreView(APIView):
+    permission_classes = [EsAnalista]
+
+    def get(self, request):
+        nivel = request.query_params.get("nivel")
+        if nivel is not None and nivel not in score_servicios.score.NIVELES:
+            return Response(
+                {"nivel": ["Debe ser ALTO, MEDIO o BAJO."]},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        try:
+            resultado = score_servicios.obtener_score_cartera(nivel=nivel)
+        except (
+            score_servicios.ParametrosScoreNoEncontrados,
+            score_servicios.ParametrosScoreInvalidos,
+        ):
+            return Response(
+                {"detail": "No hay parámetros válidos para calcular el score de riesgo."},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+        return Response(ScoreCarteraSerializer(resultado).data)
+
+
 class ReportesComplementariosViewSet(viewsets.ViewSet):
     """RF33, pantalla 17: reportes de consulta en Excel o PDF. Solo el Analista de Cartera."""
     permission_classes = [EsAnalista]
@@ -246,6 +243,14 @@ class ReportesComplementariosViewSet(viewsets.ViewSet):
             ))
         except reportes_complementarios.CorteNoEncontrado:
             return Response(_CORTE_NO_ENCONTRADO, status=status.HTTP_404_NOT_FOUND)
+        except (
+            score_servicios.ParametrosScoreNoEncontrados,
+            score_servicios.ParametrosScoreInvalidos,
+        ):
+            return Response(
+                {"detail": "No hay parámetros válidos para calcular el score de riesgo."},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
 
     def list(self, request):
         return Response(reportes_complementarios.listar_reportes())
@@ -277,6 +282,14 @@ class ReportesComplementariosViewSet(viewsets.ViewSet):
         except (reportes_complementarios.ObligacionNoEncontrada,
                 servicios.ObligacionNoEncontrada):
             return Response(_NO_ENCONTRADA, status=status.HTTP_404_NOT_FOUND)
+        except (
+            score_servicios.ParametrosScoreNoEncontrados,
+            score_servicios.ParametrosScoreInvalidos,
+        ):
+            return Response(
+                {"detail": "No hay parámetros válidos para calcular el score de riesgo."},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
         return Response(reporte, status=status.HTTP_201_CREATED)
 
     @action(detail=True, methods=["get"])

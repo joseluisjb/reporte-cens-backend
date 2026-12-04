@@ -329,8 +329,28 @@ def test_revision_juridica_con_su_concepto():
                           540000, "No reportar"]]
 
 
-def test_deudores_alto_riesgo_sin_filas_mientras_no_haya_score_por_deudor():
-    assert len(rc._deudores_alto_riesgo(21)) == 1
+def test_deudores_alto_riesgo_usa_el_score_calculado_para_el_corte():
+    cartera = {
+        "resultados": [{
+            "nombre_deudor": "Deudor A",
+            "numero_identificacion": "******7890",
+            "score": 75,
+            "nivel": "ALTO",
+            "variables": {
+                "veces_en_mora": 8,
+                "monto_promedio_adeudado": 1500000,
+                "tendencia_cuotas": 2,
+                "pagos_parciales": 4,
+            },
+        }],
+    }
+    with patch(
+        "ciclo.score_servicios.obtener_score_cartera",
+        return_value=cartera,
+    ) as obtener:
+        tabla = rc._deudores_alto_riesgo(21)
+    obtener.assert_called_once_with(nivel="ALTO", corte_id=21)
+    assert tabla[1] == ["Deudor A", "******7890", 75, "ALTO", 8, 1500000, 2, 4]
 
 
 # ── RF33: rutas ───────────────────────────────────────────────────────────────

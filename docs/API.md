@@ -966,18 +966,28 @@ Situación de la obligación en el último corte con ciclo: `en_mora`, `situacio
 
 **Rol requerido**: `ANALISTA_CARTERA` · **Errores**: `404` si la obligación no existe.
 
-#### PUT /api/obligaciones/{id}/score-riesgo/
+### Score de riesgo por deudor (RF40, RF41, RF42; contrato 0.11)
 
-Recalcula y persiste el score de la obligación en el último ciclo ejecutado. Usa edad de mora,
-cantidad de reportes históricos en mora y saldo relativo, con los pesos configurados en
-`NV_PARAM_SCORE`; devuelve `corte_id`, `score_riesgo`, `semaforo` y su texto accesible. Las
-obligaciones cerradas o eliminadas responden `409`; si faltan parámetros, responde `503`.
+#### GET /api/score/?nivel=ALTO
 
-El modelo `ScoreRiesgo` (`ciclo/models.py`) no administra el esquema. La implementación asume
-`NV_SCORE_RIESGO` y `SEQ_NV_SCORE_RIESGO` con las columnas declaradas en el modelo, y
-`NV_PARAM_SCORE` con `PESO_EDAD_MORA`, `PESO_VECES_MORA` y `PESO_SALDO`. Esos objetos no existen en
-el SQL versionado actual; el endpoint requiere que CENS confirme y aprovisione ese contrato. No se
-ejecutó ni agregó DDL.
+Calcula el score de cada deudor a partir de los últimos 12 meses de cortes enviados. Solo lee
+`NV_REPORTE_DETALLE`, `NV_OBLIGACION`, `NV_CORTE` y `NV_PARAMETRO_SCORE`; no persiste resultados.
+Devuelve `fecha_corte`, el filtro `nivel` (o `null`), `umbral`, `total` y `resultados` ordenados de
+mayor a menor score. Cada resultado contiene `nombre_deudor`, `numero_identificacion` enmascarada,
+`score` de 0 a 100, `nivel` (`ALTO`, `MEDIO` o `BAJO`) y las cuatro `variables`.
+
+- `veces_en_mora`: meses con mora, limitado a 12 y dividido entre 12.
+- `monto_promedio_adeudado`: saldo mensual promedio en pesos entre los cortes enviados disponibles;
+  el componente se limita a $3.000.000.
+- `tendencia_cuotas`: diferencia de cuotas en mora entre el último corte y el corte de hace dos
+  meses, limitada a −3…+3; su componente se escala a 0…1. Si no existen ambos cortes, la tendencia
+  es neutral (0).
+- `pagos_parciales`: meses con pago registrado y mora restante, limitado a 6 para el componente.
+
+Los pesos se leen de `NV_PARAMETRO_SCORE` (semilla 35/25/25/15); `ALTO` comienza en el umbral
+configurado y `MEDIO` en umbral menos 25. `nivel` acepta `ALTO`, `MEDIO` o `BAJO`; cualquier otro
+valor responde `400` por campo. Si faltan parámetros o no son válidos, responde `503`. No se
+requieren tablas de persistencia del score.
 
 **Rol requerido**: `ANALISTA_CARTERA`.
 
@@ -985,7 +995,7 @@ ejecutó ni agregó DDL.
 
 ### Reportes complementarios (RF33, contrato 0.11, pantalla 17)
 
-Reportes de consulta en Excel (`XLSX`) o `PDF`. Cada uno se guarda con su contenido en `NV_REPORTE_COMPLEMENTARIO` (`config/sql/29_nv_reporte_complementario.sql`) y queda en la auditoría como «Reporte complementario generado» (`exportacion`). Tipos: `RESUMEN_CARTERA`, `INCONSISTENCIAS` (validaciones del corte, respuestas de TransUnion y retenidas), `OBLIGACIONES_EN_MORA`, `DEUDORES_ALTO_RIESGO` (sin filas hasta que exista el score por deudor de RF40), `AVISOS_PREVIOS`, `REVISION_JURIDICA` e `HISTORICO_OBLIGACION`. Identificaciones y contactos enmascarados. **Rol requerido** en todas: `ANALISTA_CARTERA`.
+Reportes de consulta en Excel (`XLSX`) o `PDF`. Cada uno se guarda con su contenido en `NV_REPORTE_COMPLEMENTARIO` (`config/sql/29_nv_reporte_complementario.sql`) y queda en la auditoría como «Reporte complementario generado» (`exportacion`). Tipos: `RESUMEN_CARTERA`, `INCONSISTENCIAS` (validaciones del corte, respuestas de TransUnion y retenidas), `OBLIGACIONES_EN_MORA`, `DEUDORES_ALTO_RIESGO` (deudores nivel `ALTO` con las cuatro variables del score RF40), `AVISOS_PREVIOS`, `REVISION_JURIDICA` e `HISTORICO_OBLIGACION`. Identificaciones y contactos enmascarados. **Rol requerido** en todas: `ANALISTA_CARTERA`.
 
 #### GET /api/reportes-complementarios/tipos/?corte_id=
 
