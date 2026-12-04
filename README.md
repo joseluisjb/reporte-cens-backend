@@ -26,7 +26,3 @@
 - `extraccion/sql/07_rf3_rf4_rf5_saldo_neto.sql` es una consulta de referencia para las tablas ficticias `facturacion` y `pagos`. Aplica pagos solo al mismo crédito y concepto, limita el abono aplicado al valor facturado y marca para revisión los créditos asociados a varios procesos. No es una vista de producción: el esquema indicado no contiene la clave del deudor, por lo que la adaptación debe usar la relación confirmada entre cliente y proceso.
 - `docs/sql/postgresql_historial_rf6_rf8.sql` es la propuesta del esquema de historial para la base PostgreSQL propia. Acordar el contrato con el backend antes de conectarlo a los servicios.
 - `docs/rendimiento_rf3_rf8.md` contiene el protocolo de medición y el registro; debe completarse con tiempos y planes observados junto con Dilan, usando exclusivamente datos ficticios.
-
-## Caducidad de obligaciones (RF37)
-
-`python manage.py caducar_obligaciones --simular` lista obligaciones en estado `02` o `07` cuya fecha `FECHA_CIERRE + 4 años` ya venció, sin escribir cambios. `python manage.py caducar_obligaciones` registra la novedad automática, crea el control de eliminación RF50 y marca la obligación como eliminada. La fecha se calcula en Oracle con `ADD_MONTHS(FECHA_CIERRE, 48)`; el comando no crea ni altera objetos de BD.
