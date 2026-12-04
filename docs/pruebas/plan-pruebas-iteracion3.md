@@ -1,10 +1,12 @@
 # Plan de pruebas — Iteración 3 (HU-E)
 
-**NexoVolt · HU-E: consulta, analítica y cumplimiento normativo (RF32–RF34, RF36–RF42, RF56) · Responsable: Santiago (Líder de QA) · Versión 2, 03/12/2026**
+**NexoVolt · HU-E: consulta, analítica y cumplimiento normativo (RF32–RF34, RF36–RF42, RF56) · Responsable: Santiago (Líder de QA) · Versión 3, 04/12/2026**
 
 Extiende el plan maestro de la Iteración 2 (`docs/pruebas/plan-maestro-iteracion2.md`): se mantienen los niveles de prueba, la regla de independencia, el manejo de defectos (DF, MJ, UX) y los criterios de entrada y salida. Aquí van solo los casos de HU-E, los responsables independientes y lo que falta confirmar.
 
 **Fuente de los casos.** La versión 1 (30/11/2026) seguía la *Distribución de RF de la Iteración 3*. Esta versión sigue el **contrato 0.11** del frontend (`docs/contrato/openapi.yaml`, decisiones 29 a 31 de su README), que toma los mockups de las pantallas 16 a 23 y el FP-15 y reemplaza a la 0.10. Lo que el contrato no precisa queda **por confirmar** y no se inventa.
+
+**Versión 3 (04/12/2026).** El contrato 0.12 (decisión 32 de su README) adopta las formas que implementó el backend: los avisos previos, la revisión jurídica y el score ya no traen resumen, último aviso ni las obligaciones de cada deudor; la pantalla los calcula o no los muestra. Cambian por eso CP-E-56, CP-E-79, CP-E-80, CP-E-90, CP-E-106, CP-E-108 y CP-E-111. Además: CP-E-85 sigue la guía C-41 («8 años o más»), los datos E19 a E31 ya están en `extraccion/sql/04_datos_prueba_hu_e.sql` (con E31, nuevo) y se registra DF-07.
 
 ## 0. Qué cambió frente a la versión 1
 
@@ -30,19 +32,19 @@ Nadie prueba lo que implementó.
 | RF34 | Clara y Dilan (backend) · Johan (frontend) | Santiago | Omar | Santiago |
 | RF36, RF37, RF56 | Clara (backend) · Johan, Omar y Angel (frontend) | Santiago | Santiago | Santiago |
 | RF38, RF39 | Clara (backend) · Johan y Angel (frontend) | Santiago | Omar | Omar |
-| RF40, RF41, RF42 | Clara y Santiago (backend) · Johan, Omar y Angel (frontend) | Dilan | Dilan | Dilan |
+| RF40, RF41, RF42 | Clara (backend) · Johan, Omar y Angel (frontend) | Santiago | Santiago | Santiago |
 
 Las tablas (script 28) son de Angel; las verifica quien prueba el backend de cada RF. Angel también hizo los componentes `SituacionAvisoBadge` (RF36), `BarrasHorizontales` (RF38) y `ScoreBar` (RF42), por lo que en esos RF prueba otra persona (OBS-E-10).
 
-*Propuesta: confirmar en el Project que Dilan tenga horas para la prueba de RF40–RF42.*
+*RF40–RF42 pasan a Santiago: Clara reescribió el cálculo (`ciclo/score.py`, PR #130) y del score de la 0.10 que hizo Santiago no queda código (OBS-E-17). Si Dilan tiene horas, puede tomar la prueba de frontend.*
 
 ## 2. Datos de prueba
 
-Se reutilizan los **datos de prueba v2** (`extraccion/sql/03_datos_prueba_v2.sql`, escenarios E1–E18) y se agregan estos para HU-E (tarea 155, Santiago y Dilan). Todos ficticios. `C` es la fecha de corte.
+Se reutilizan los **datos de prueba v2** (`extraccion/sql/03_datos_prueba_v2.sql`, escenarios E1–E18) y se agregan estos para HU-E (tarea 155): `extraccion/sql/04_datos_prueba_hu_e.sql`, con lo esperado de cada escenario en `README_datos_prueba_hu_e.md`. Todos ficticios. `C` es la fecha de corte: el 30/09/2026 (corte 901 de los datos v2).
 
 | N.º | Escenario | Para |
 |---|---|---|
-| E19 | Obligación en mora, con correo y celular del titular y sin aviso | RF36, RF37, RF38 |
+| E19 | Obligación en mora, con correo del titular y sin aviso; entra en el corte. Sin celular, para no enviar SMS a un número que pueda existir | RF36, RF37, RF38 |
 | E20 | Obligación en mora, **sin** celular ni correo del titular, sin aviso | RF36, RF37 |
 | E21 | Obligación en mora con un solo aviso, en `C − 19` días | RF36 |
 | E22 | Obligación en mora con un solo aviso, en `C − 20` días | RF36 |
@@ -52,10 +54,11 @@ Se reutilizan los **datos de prueba v2** (`extraccion/sql/03_datos_prueba_v2.sql
 | E26 | Un deudor con dos obligaciones abiertas, y otro deudor con el **mismo nombre** y distinta identificación | RF40 |
 | E27 | 12 cortes enviados con mora, saldos y abonos variables | RF38, RF40 |
 | E28 | Obligación con un aviso rebotado y ningún otro | RF36 |
-| E29 | Obligaciones con exigibilidad a 8 años exactos de `C` (30/09/2018) y un día más antigua (29/09/2018) | RF56 |
+| E29 | Obligaciones con exigibilidad a 8 años exactos de `C` (30/09/2018, con aviso a tiempo) y un día menos (01/10/2018) | RF56 |
 | E30 | Ya reportada en negativo en un corte enviado, con 24 meses desde la exigibilidad | RF56 |
+| E31 | Un deudor con 10 obligaciones con 0, 1, 29, 30, 89, 90, 179, 180, 359 y 360 días de mora | RF38, RF39 |
 
-Para la prueba de rendimiento (tarea 159) se generan además 5.000 obligaciones ficticias con `npm run datos:prueba -- --cantidad 5000` o un script equivalente en Oracle de desarrollo.
+Para la prueba de rendimiento (tarea 159) se agregan 5.000 obligaciones ficticias con 12 meses de historia (`extraccion/sql/05_datos_rendimiento_hu_e.sql`); el procedimiento está en `docs/pruebas/informe-rendimiento-iteracion3.md`.
 
 ## 3. Casos
 
@@ -120,9 +123,9 @@ Formato: ID · caso · resultado esperado. La columna «Cambio» dice si el caso
 | CP-E-75 | `CARTA` con `fecha_entrega` de hoy o anterior | 201, `ENTREGADO` | Nuevo |
 | CP-E-76 | `CARTA` sin fecha o con fecha futura | 400 en `fecha_entrega` | Nuevo |
 | CP-E-77 | E28: solo un aviso rebotado | `REBOTADO`; se retiene; `puede_reportar_desde: null` | Nuevo |
-| CP-E-78 | `POST /avisos-previos/masivo/` | Envía por correo solo a las `SIN_AVISO`; las rebotadas no. `enviados` coincide con `numeros_obligacion`. **Por confirmar:** qué pasa con las que no tienen correo | Nuevo |
-| CP-E-79 | `GET /avisos-previos/` sin `fecha_corte` | Responde el próximo corte; `fecha_limite` es 20 días antes; `en_mora` = `a_tiempo` + `fuera_de_plazo` + `pendientes` | Nuevo |
-| CP-E-80 | Financiaciones nuevas que entran en el corte | `ingresa_en_corte: true` y `obligacion_id: null` | Nuevo |
+| CP-E-78 | `POST /avisos-previos/masivo/` | Envía por correo a las `SIN_AVISO` que tienen correo; las rebotadas y las que no tienen correo se saltan y se informan. `enviados` coincide con `numeros_obligacion`. **No cumple hoy: DF-07** | Nuevo |
+| CP-E-79 | `GET /avisos-previos/?fecha_corte=` | Lista de las obligaciones en mora del corte con `situacion_aviso`, `puede_reportar_desde` y `retencion`. Sin `fecha_corte`, 400 (0.12). El resumen y la fecha límite los calcula la pantalla | Cambió |
+| CP-E-80 | Obligaciones que entran en el corte (E19) | `ingresa_en_corte: true`, con su `obligacion_id`; las que ya venían, `false` | Cambió |
 | CP-E-81 | Cambiar `PLAZO_AVISO_PREVIO` en `NV_PARAMETRO` | CP-E-20 y CP-E-21 cambian de resultado sin tocar código | Nuevo |
 | CP-E-82 | `fecha_corte` mal escrita y rol contrario | 400 en el campo; 403 al Administrador | Nuevo |
 
@@ -132,12 +135,12 @@ Formato: ID · caso · resultado esperado. La columna «Cambio» dice si el caso
 |---|---|---|---|
 | CP-E-83 | E23: 18 meses exactos, nunca reportada en negativo | Sin alerta (la regla es **más de** 18 meses) | Nuevo |
 | CP-E-84 | E24: 18 meses y un día | `PRIMER_REPORTE_TARDIO`. Cumple desde la corrección de DF-06 | Nuevo |
-| CP-E-85 | E29: 8 años exactos y un día más | El primero no da `DATO_CADUCADO` (la regla es **más de** 8 años); el segundo sí | Nuevo |
+| CP-E-85 | E29: 8 años exactos y un día menos | El primero da `DATO_CADUCADO` (guía C-41: «8 años o más»); el segundo, `PRIMER_REPORTE_TARDIO`. El contrato dice «más de 8 años»: OBS-E-18 | Nuevo |
 | CP-E-86 | E30: ya reportada en negativo, con 24 meses | Sin `PRIMER_REPORTE_TARDIO` | Nuevo |
 | CP-E-87 | Alerta sin concepto | Retenida con `REVISION_JURIDICA` y listada en `RETENCION_REVISION_JURIDICA`, sin bloquear el corte | Nuevo |
 | CP-E-88 | `PUT /revision-juridica/{numero}/` con `REPORTAR`, y sin aviso a tiempo | Deja de retenerse por jurídica, pero sigue retenida por `AVISO_PREVIO` | Nuevo |
 | CP-E-89 | `REPORTAR` con aviso a tiempo | `retencion: null`; se reporta | Nuevo |
-| CP-E-90 | `NO_REPORTAR` | Sigue retenida; cuenta en `no_reportar` | Nuevo |
+| CP-E-90 | `NO_REPORTAR` | Sigue retenida por `REVISION_JURIDICA` | Nuevo |
 | CP-E-91 | Dos conceptos sucesivos | Vale el más reciente y el anterior se conserva | Nuevo |
 | CP-E-92 | `PUT` sin referencia, o de una obligación sin alerta | 400 en `referencia`; 404 «Esta obligación no tiene alerta jurídica.» | Nuevo |
 | CP-E-93 | Auditoría y rol contrario | El concepto queda en la auditoría; 403 al Administrador | Nuevo |
@@ -178,9 +181,9 @@ Nivel: `ALTO` desde el umbral, `MEDIO` desde el umbral − 25, `BAJO` el resto. 
 |---|---|---|---|
 | CP-E-48 | Obligaciones cerradas (02, 07) o eliminadas | No suman al score; un deudor sin obligaciones abiertas no aparece | Cambió |
 | CP-E-49 | Recalcular el mismo corte | El mismo resultado, sin duplicar deudores | Cambió |
-| CP-E-106 | E26: deudor con dos obligaciones | Una sola fila con las dos obligaciones | Nuevo |
+| CP-E-106 | E26: deudor con dos obligaciones | Una sola fila, que suma las dos (0.12 no trae la lista de obligaciones del deudor) | Nuevo |
 | CP-E-107 | E26: dos deudores con el mismo nombre y distinta identificación | Dos filas: se agrupa por identificación, no por nombre (OBS-E-16) | Nuevo |
-| CP-E-108 | `factor_principal` | La variable que más puntos ponderados aporta. **Por confirmar** el desempate | Nuevo |
+| CP-E-108 | `factor_principal` | Lo calcula la pantalla con los topes de `ciclo/score.py` (0.12): la variable que más puntos ponderados aporta. **Por confirmar** el desempate | Nuevo |
 | CP-E-109 | Deudor con menos de 12 cortes | **Por confirmar** si se divide entre 12 o entre los cortes que tiene | Nuevo |
 | CP-E-110 | El score no decide el reporte | Un deudor en `ALTO` y uno en `BAJO` se reportan igual | Nuevo |
 
@@ -189,9 +192,9 @@ Nivel: `ALTO` desde el umbral, `MEDIO` desde el umbral − 25, `BAJO` el resto. 
 | ID | Caso | Resultado esperado | Cambio |
 |---|---|---|---|
 | CP-E-53 | Fronteras con umbral 60: 34, 35, 59 y 60 | 34 bajo, 35 medio, 59 medio, 60 alto | Cambió |
-| CP-E-56 | `GET /score/` | `alto` + `medio` + `bajo` = total de deudores; ordenados del score más alto al más bajo | Cambió |
+| CP-E-56 | `GET /score/` | `total` = deudores en `resultados`, del score más alto al más bajo. El resumen por nivel lo calcula la pantalla (0.12) | Cambió |
 | CP-E-57 | Accesibilidad | El nivel no depende solo del color: lleva el número y el texto (contraste AA) | Cambió |
-| CP-E-111 | `?nivel=ALTO` y `?nivel=OTRO` | Solo los de alto riesgo, sin cambiar el `resumen`; el inválido da 400 | Nuevo |
+| CP-E-111 | `?nivel=ALTO` y `?nivel=OTRO` | Solo los de alto riesgo; el inválido da 400 | Nuevo |
 | CP-E-112 | `deudores_alto_riesgo`, `avisos_pendientes` y `revision_juridica_pendiente` en `GET /panel/resumen/` | Coinciden con `/score/`, `/avisos-previos/` y `/revision-juridica/` | Nuevo |
 | CP-E-113 | Rol contrario | 403 al Administrador en `GET /score/` | Nuevo |
 
@@ -238,18 +241,22 @@ Ya no corresponden al contrato 0.11. Sus ID no se reutilizan.
 
 Retirados: 25. En total, 117 ID usados.
 
-## 6. Estado al 03/12/2026
+## 6. Estado al 04/12/2026
 
-Revisado contra `dev` de los dos repos (backend `20a8929`, frontend `f61490a`).
+Revisado contra `dev` del backend (`4ba2f93`). Todo HU-E está fusionado.
 
-| RF | Backend | Pantalla (con mocks) | Qué se puede probar ya |
-|---|---|---|---|
-| RF32, RF33 | En `dev` (PR #116) | 16 y 17 en `dev` | Backend y frontend; aceptación cuando estén en Oracle de desarrollo los scripts 28 y 29. CP-E-66 espera el score |
-| RF34 | PR #117 abierto (solo guarda la copia) | 18 en `dev` | Frontend |
-| RF36, RF37 | PR #118 abierto, con cambios pedidos | 19 en `dev` | Frontend y las reglas de `ciclo/cumplimiento.py` |
-| RF56 | Solo las reglas (`ciclo/cumplimiento.py`); faltan las rutas | 23 en `dev` | Frontend y las reglas |
-| RF38, RF39 | PR #120 abierto, con cambios pedidos | 20 en `dev` | Frontend |
-| RF40–RF42 | PR #122 abierto, con el score de la 0.10 | 21 y 22 en `dev` | Frontend |
+| RF | Backend | Pendiente |
+|---|---|---|
+| RF32, RF33 | En `dev` (PR #116; OBS-E-14 en el #136) | — |
+| RF34 | En `dev` (PR #132; fechas en el #137) | — |
+| RF36, RF37 | En `dev` | DF-07 |
+| RF56 | En `dev` (PR #129); DF-06 corregido | — |
+| RF38, RF39 | En `dev` (PR #126) | — |
+| RF40–RF42 | En `dev` (PR #130); score entero en el #139 | — |
+
+**Ejecutado el 04/12/2026:** las pruebas independientes de las reglas puras (`tests/aceptacion/test_hu_e_reglas_independientes.py`, PR #140, 41 casos de RF36, RF56, RF40, RF41 y RF42): cumplen todas, con el score de `dev` y con el del #139.
+
+**Listo para ejecutar** (PR #140): los datos E19 a E31, la aceptación contra la API (`scripts/aceptacion_hu_e.py`, 71 comprobaciones) y el rendimiento (tarea 159). Falta correrlos contra Oracle de desarrollo con una cuenta de Analista y una de Administrador.
 
 El informe `docs/pruebas/informe-qa-iteracion3-angel.md` (frontend) reúne las suites de las pantallas 16 a 23 con mocks, que traen las pruebas de quien implementó. Sirve como evidencia de «pruebas del dueño»; la prueba independiente de cada caso la ejecuta el responsable de la sección 1 y cita su CP-E.
 
@@ -258,6 +265,7 @@ El informe `docs/pruebas/informe-qa-iteracion3-angel.md` (frontend) reúne las s
 | Código | RF y caso | Descripción | Severidad | Dueño |
 |---|---|---|---|---|
 | DF-06 | RF56, CP-E-84 | La alerta de 18 meses llega hasta casi un mes tarde. **Entrada:** corte 30/09/2026, obligación en mora nunca reportada en negativo, exigibilidad 29/03/2025 (18 meses y un día). **Esperado:** `PRIMER_REPORTE_TARDIO`. **Obtenido:** sin alerta; solo alerta desde el 28/02/2025. **Causa:** `meses_entre` (`ciclo/cumplimiento.py`) trunca a meses enteros de 30,44 días y luego compara `> 18`. `mesesEntre` del mock (`src/mocks/datos/iteracion3.js`) hace lo mismo. Conviene comparar fechas, no meses truncados. **Corregido:** el backend compara fechas de calendario (`_agregar_meses`, José Luis, `96d8266`) y el mock también (`sumarMeses`); los casos límite tienen pruebas en los dos repos | Alta: se puede reportar sin la revisión jurídica | Clara (o quien integre RF56) · Johan (mock) |
+| DF-07 | RF36, CP-E-78 | El envío masivo se detiene en la primera obligación sin correo. **Entrada:** corte con obligaciones `SIN_AVISO`, una de ellas sin correo (con los datos v2 del corte 901: E8, `2241-3302`). **Pasos:** `POST /avisos-previos/masivo/` con `fecha_corte`. **Esperado:** envía a las que tienen correo, salta las demás y dice cuáles se enviaron. **Obtenido:** recorre las obligaciones por número y envía hasta la primera sin correo; ahí la API responde 422 `sin_contacto` y no dice cuáles ya salieron, aunque quedan registradas. Con los datos v2 no envía ninguna. **Causa:** `enviar_avisos_previos_masivos` (`ciclo/cumplimiento.py`) no captura `ContactoNoDisponible` por obligación | Media: no llega nada errado a TransUnion, pero el Analista no sabe qué se envió | Clara |
 
 ## 8. Observaciones
 
@@ -271,7 +279,7 @@ El informe `docs/pruebas/informe-qa-iteracion3-angel.md` (frontend) reúne las s
 | OBS-E-06 | Numeración de RF37 y RF56 | Johan · Santiago | Cerrada con el contrato 0.11 (RF37, registro del aviso; RF56 propuesto, revisión jurídica). El encabezado del script 28 todavía llama RF41 a la parametrización |
 | OBS-E-07 | Tablas y columnas que no existen (`NV_CORTE_HISTORIAL`, `FECHA_EXTINCION`) | Clara | Cerrada: los casos que las usaban se retiraron |
 | OBS-E-08 | Alinear este plan con el contrato 0.11 | Santiago | Cerrada con esta versión |
-| OBS-E-09 | Repetir la aceptación contra Oracle de desarrollo cuando estén los endpoints | Santiago · Omar · Dilan | Abierta |
+| OBS-E-09 | Repetir la aceptación contra Oracle de desarrollo cuando estén los endpoints | Santiago · Omar · Dilan | En curso: datos E19 a E31 y `scripts/aceptacion_hu_e.py` listos (PR #140); falta ejecutarlos en Oracle de desarrollo |
 | OBS-E-10 | El informe de pantallas con mocks cubre RF36, RF38 y RF42, donde su autor hizo componentes, y no cita casos CP-E. Falta la prueba independiente de la sección 1 | Santiago · Omar · Dilan | Abierta |
 | OBS-E-11 | `docs/contrato/openapi.yaml` está en 0.11 en el frontend y en 0.9.7 en el backend; deben ser idénticos | Johan · José Luis | Cerrada: los dos quedan en la 0.12, que adopta las formas que implementó el backend (decisión 32) |
 | OBS-E-12 | `docs/CAMBIOS_GUIA_TU.md` (C-39, C-41, C-42) se cita en el contrato y en el código, pero no está en ningún repo | Johan | Cerrada: el extracto con las reglas legales (C-39 a C-44) quedó en `docs/CAMBIOS_GUIA_TU.md` del backend. La guía completa sigue siendo privada |
@@ -279,4 +287,7 @@ El informe `docs/pruebas/informe-qa-iteracion3-angel.md` (frontend) reúne las s
 | OBS-E-14 | `GET /obligaciones/{id}/reportes/` busca por corte (`NV_REPORTE_DETALLE`). Cuando el archivo retenga obligaciones, una retenida saldría como incluida | Johan · Clara | Cerrada: con copia de respaldo (RF34) se mira si el número está en los registros tipo 2 del archivo; los archivos anteriores a RF34 se siguen tomando por el corte |
 | OBS-E-15 | Redondeo del score: `round()` de Python lleva 12,5 a 12 y el mock a 13. El backend debe redondear hacia arriba. Además, un deudor sin mora obtiene 13 puntos, porque una tendencia estable vale la mitad: confirmar con CENS | Clara · Santiago · CENS | Redondeo cerrado: el score es entero con la mitad hacia arriba en el backend y en el contrato 0.12 (CP-E-104 da 13). Sigue abierto con CENS si un deudor sin mora debe valer 13 |
 | OBS-E-16 | El mock agrupa los deudores por nombre, y dos homónimos se sumarían. El backend debe agrupar por identificación | Johan · Clara | Cerrada: el backend agrupa por identificación y el mock también (score y ranking del dashboard); prueba de CP-E-107 en el frontend |
-| OBS-E-17 | `ciclo/score.py` y `tests/test_score_riesgo.py` (PR #112) calculan el score de la 0.10. Se rehacen por deudor con CP-E-99 a CP-E-110; el PR #122 los usa, así que hay que acordar quién hace cada parte | Santiago · Clara | Abierta |
+| OBS-E-17 | `ciclo/score.py` y `tests/test_score_riesgo.py` (PR #112) calculan el score de la 0.10. Se rehacen por deudor con CP-E-99 a CP-E-110; el PR #122 los usa, así que hay que acordar quién hace cada parte | Santiago · Clara | Cerrada: Clara reescribió los dos por deudor (PR #130) y el #122 se cerró. Santiago queda como responsable independiente de RF40–RF42 |
+| OBS-E-18 | El esquema `AlertaJuridica` del contrato dice «más de 8 años»; la guía (C-41, `docs/CAMBIOS_GUIA_TU.md`) y el código dicen «8 años o más». A los 8 años exactos el backend da `DATO_CADUCADO` (CP-E-85). Alinear el texto del contrato con la guía | Johan | Abierta |
+| OBS-E-19 | Tendencia del score: si el deudor no tiene fila en el corte de hace dos meses, se cuenta como 0 cuotas. Una obligación que apareció hace poco con 3 o más cuotas en mora queda con tendencia +3 (en los datos E19 a E31, E26 y E30). Confirmar con CENS si es lo esperado | Clara · CENS | Abierta |
+| OBS-E-20 | Riesgo de rendimiento R-1: el cumplimiento del corte (panel, avisos previos, revisión jurídica y validación) hace una subconsulta por obligación sobre `NV_REPORTE_DETALLE` por `OBLIGACION_ID`. Se confirma o descarta con la medición de la tarea 159 | Santiago · Clara | Abierta |
