@@ -274,7 +274,7 @@ El informe `docs/pruebas/informe-qa-iteracion3-angel.md` (frontend) reúne las s
 | OBS-E-09 | Repetir la aceptación contra Oracle de desarrollo cuando estén los endpoints | Santiago · Omar · Dilan | Abierta |
 | OBS-E-10 | El informe de pantallas con mocks cubre RF36, RF38 y RF42, donde su autor hizo componentes, y no cita casos CP-E. Falta la prueba independiente de la sección 1 | Santiago · Omar · Dilan | Abierta |
 | OBS-E-11 | `docs/contrato/openapi.yaml` está en 0.11 en el frontend y en 0.9.7 en el backend; deben ser idénticos | Johan · José Luis | Abierta |
-| OBS-E-12 | `docs/CAMBIOS_GUIA_TU.md` (C-39, C-41, C-42) se cita en el contrato y en el código, pero no está en ningún repo | Johan | Abierta |
+| OBS-E-12 | `docs/CAMBIOS_GUIA_TU.md` (C-39, C-41, C-42) se cita en el contrato y en el código, pero no está en ningún repo | Johan | Cerrada: el extracto con las reglas legales (C-39 a C-44) quedó en `docs/CAMBIOS_GUIA_TU.md` del backend. La guía completa sigue siendo privada |
 | OBS-E-13 | El informe llama `DF-01` a un fallo del mock de RF54 en 7 pruebas. `DF-01` de la Iteración 2 es otro defecto (cierre por pago total, RF15). Las suites `contrato.test.js` y `reportePage.test.jsx` pasan el 03/12 con el frontend en `f61490a` y el CI está en verde | Angel | Abierta |
 | OBS-E-14 | `GET /obligaciones/{id}/reportes/` busca por corte (`NV_REPORTE_DETALLE`). Cuando el archivo retenga obligaciones, una retenida saldría como incluida | Johan · Clara | Abierta |
 | OBS-E-15 | Redondeo del score: `round()` de Python lleva 12,5 a 12 y el mock a 13. El backend debe redondear hacia arriba. Además, un deudor sin mora obtiene 13 puntos, porque una tendencia estable vale la mitad: confirmar con CENS | Clara · Santiago · CENS | Abierta |

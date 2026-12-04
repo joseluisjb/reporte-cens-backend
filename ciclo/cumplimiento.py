@@ -1,7 +1,7 @@
 """Aviso previo, revisión jurídica y retención de una obligación (contrato 0.11).
 
 Lo usan la consulta de una obligación (RF32, `GET /obligaciones/{id}/cumplimiento/`) y los reportes
-complementarios (RF33). Las reglas son las de la guía (`docs/CAMBIOS_GUIA_TU.md` del frontend):
+complementarios (RF33). Las reglas son las de la guía (`docs/CAMBIOS_GUIA_TU.md`):
 
 - Aviso previo (RF36, C-39): entre el aviso y el corte deben pasar al menos `PLAZO_AVISO_PREVIO` días
   calendario (20 por defecto; parámetro de NV_PARAMETRO). Un aviso rebotado no cuenta.
