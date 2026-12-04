@@ -9,6 +9,8 @@ from config.paginacion import parsear_paginacion
 from usuarios.permisos import EsAnalista
 from ciclo import cumplimiento, reportes_complementarios, servicios
 from ciclo.serializers import (
+    AvisoPrevioCreateSerializer,
+    AvisosPreviosMasivosSerializer,
     CicloCreateSerializer,
     CicloResumenSerializer,
     CicloDetalleSerializer,
@@ -155,34 +157,6 @@ class ObligacionesViewSet(viewsets.ViewSet):
         except cumplimiento.ObligacionNoEncontrada:
             return Response(_NO_ENCONTRADA, status=status.HTTP_404_NOT_FOUND)
 
-    @action(detail=True, methods=["post"], url_path="notificar-previa")
-    def notificar_previa(self, request, pk=None):
-        try:
-            aviso = cumplimiento.notificar_previa(int(pk), usuario=request.user)
-        except cumplimiento.ObligacionNoEncontrada:
-            return Response(_NO_ENCONTRADA, status=status.HTTP_404_NOT_FOUND)
-        except cumplimiento.AvisoNoRequerido:
-            return Response({
-                "estado": "NO_REQUERIDA",
-                "detail": "La obligación no requiere notificación previa.",
-            })
-        except cumplimiento.CorreoNoDisponible:
-            return Response(
-                {"detail": "La obligación no tiene un correo válido para la notificación previa."},
-                status=status.HTTP_409_CONFLICT,
-            )
-        except cumplimiento.AvisoVigente:
-            return Response(
-                {"detail": "Ya existe una notificación previa vigente para esta obligación."},
-                status=status.HTTP_409_CONFLICT,
-            )
-        except cumplimiento.EnvioAvisoFallido:
-            return Response(
-                {"detail": "No fue posible enviar la notificación previa. Intenta de nuevo."},
-                status=status.HTTP_502_BAD_GATEWAY,
-            )
-        return Response(aviso, status=status.HTTP_201_CREATED)
-
     @action(detail=False, methods=["get"])
     def resumen(self, request):
         resultado = servicios.obtener_resumen_obligaciones()
@@ -219,6 +193,111 @@ class ObligacionesViewSet(viewsets.ViewSet):
                 status=status.HTTP_404_NOT_FOUND,
             )
         return Response(ObligacionDetalleSerializer(obl).data)
+
+
+class AvisosPreviosViewSet(viewsets.ViewSet):
+    permission_classes = [EsAnalista]
+
+    def list(self, request):
+        serializer = AvisosPreviosMasivosSerializer(
+            data={"fecha_corte": request.query_params.get("fecha_corte")}
+        )
+        serializer.is_valid(raise_exception=True)
+        avisos = cumplimiento.avisos_previos_en_corte(
+            serializer.validated_data["fecha_corte"]
+        )
+        return Response(avisos)
+
+    def create(self, request):
+        serializer = AvisoPrevioCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        datos = serializer.validated_data
+        try:
+            aviso = cumplimiento.registrar_aviso_previo(
+                datos["numero_obligacion"],
+                datos["medio"],
+                fecha_entrega=datos.get("fecha_entrega"),
+                usuario=request.user,
+            )
+        except cumplimiento.ObligacionNoEncontrada:
+            return Response(_NO_ENCONTRADA, status=status.HTTP_404_NOT_FOUND)
+        except cumplimiento.AvisoNoRequerido:
+            return Response(
+                {
+                    "detail": "La obligación no está en mora en el corte actual.",
+                    "code": "aviso_no_requerido",
+                },
+                status=status.HTTP_409_CONFLICT,
+            )
+        except cumplimiento.ContactoNoDisponible as exc:
+            return Response(
+                {
+                    "detail": f"La obligación no tiene un contacto válido para {exc.medio}.",
+                    "code": "sin_contacto",
+                },
+                status=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            )
+        except cumplimiento.AvisoVigente:
+            return Response(
+                {"detail": "Ya existe un aviso previo vigente para esta obligación."},
+                status=status.HTTP_409_CONFLICT,
+            )
+        except cumplimiento.FechaEntregaFutura:
+            return Response(
+                {"fecha_entrega": ["La fecha de entrega no puede ser futura."]},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        except cumplimiento.EnvioAvisoFallido:
+            return Response(
+                {
+                    "detail": "No fue posible enviar la notificación. Intenta de nuevo.",
+                    "code": "servicio_notificaciones",
+                },
+                status=status.HTTP_502_BAD_GATEWAY,
+            )
+        return Response(aviso, status=status.HTTP_201_CREATED)
+
+    @action(detail=False, methods=["post"], url_path="masivo")
+    def masivo(self, request):
+        serializer = AvisosPreviosMasivosSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            resultado = cumplimiento.enviar_avisos_previos_masivos(
+                serializer.validated_data["fecha_corte"],
+                usuario=request.user,
+            )
+        except cumplimiento.ObligacionNoEncontrada:
+            return Response(
+                {"detail": "Una obligación del corte ya no existe."},
+                status=status.HTTP_409_CONFLICT,
+            )
+        except cumplimiento.AvisoNoRequerido:
+            return Response(
+                {"detail": "Una obligación del corte ya no requiere aviso previo."},
+                status=status.HTTP_409_CONFLICT,
+            )
+        except cumplimiento.ContactoNoDisponible as exc:
+            return Response(
+                {
+                    "detail": f"La obligación no tiene un contacto válido para {exc.medio}.",
+                    "code": "sin_contacto",
+                },
+                status=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            )
+        except cumplimiento.AvisoVigente:
+            return Response(
+                {"detail": "Ya existe un aviso previo vigente para una obligación del corte."},
+                status=status.HTTP_409_CONFLICT,
+            )
+        except cumplimiento.EnvioAvisoFallido:
+            return Response(
+                {
+                    "detail": "No fue posible enviar la notificación. Intenta de nuevo.",
+                    "code": "servicio_notificaciones",
+                },
+                status=status.HTTP_502_BAD_GATEWAY,
+            )
+        return Response(resultado)
 
 
 class PanelView(APIView):

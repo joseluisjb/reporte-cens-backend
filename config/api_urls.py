@@ -14,6 +14,7 @@ from parametros.views import (
 )
 from cartera.views import ArchivoViewSet, ExtraccionViewSet
 from ciclo.views import (
+    AvisosPreviosViewSet,
     CicloViewSet,
     MatrizEstadosView,
     ObligacionesViewSet,
@@ -44,6 +45,7 @@ router.register("extracciones", ExtraccionViewSet, basename="extraccion")
 router.register("archivos", ArchivoViewSet, basename="archivo")
 router.register("ciclos", CicloViewSet, basename="ciclo")
 router.register("obligaciones", ObligacionesViewSet, basename="obligacion")
+router.register("avisos-previos", AvisosPreviosViewSet, basename="aviso-previo")
 router.register("historial/reportes", ReporteViewSet, basename="historial-reporte")
 router.register("historial/deudores", DeudorViewSet, basename="historial-deudor")
 router.register("novedades", NovedadesViewSet, basename="novedad")

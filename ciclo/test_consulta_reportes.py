@@ -51,17 +51,17 @@ def _aviso(id_, fecha, estado="ENTREGADO"):
 
 def test_aviso_con_20_dias_o_mas_esta_a_tiempo():
     situacion, aviso, desde = cumplimiento.situacion_aviso(
-        [_aviso(1, date(2026, 10, 2))], CORTE, 20
+        [_aviso(1, date(2026, 10, 11))], CORTE, 20
     )
     assert situacion == "A_TIEMPO"
     assert aviso["id"] == 1
-    assert desde == date(2026, 10, 30)
+    assert desde == date(2026, 10, 31)
 
 
 def test_aviso_con_menos_de_20_dias_esta_fuera_de_plazo():
-    situacion, _, desde = cumplimiento.situacion_aviso([_aviso(1, date(2026, 10, 5))], CORTE, 20)
+    situacion, _, desde = cumplimiento.situacion_aviso([_aviso(1, date(2026, 10, 12))], CORTE, 20)
     assert situacion == "FUERA_DE_PLAZO"
-    assert desde == date(2026, 11, 2)
+    assert desde == date(2026, 11, 1)
 
 
 def test_aviso_rebotado_no_cuenta_pero_uno_anterior_valido_si():
@@ -77,20 +77,18 @@ def test_solo_rebotados_y_sin_avisos():
 
 
 def test_el_plazo_sale_del_parametro():
-    situacion, _, _ = cumplimiento.situacion_aviso([_aviso(1, date(2026, 10, 20))], CORTE, 10)
+    situacion, _, _ = cumplimiento.situacion_aviso([_aviso(1, date(2026, 10, 25))], CORTE, 10)
     assert situacion == "FUERA_DE_PLAZO"
 
 
-def test_dias_habiles_excluyen_fines_de_semana():
-    assert cumplimiento.dias_habiles_entre(date(2026, 10, 2), date(2026, 10, 5)) == 1
-
-
-def test_aviso_reciente_inicia_nuevo_plazo_aunque_exista_uno_anterior():
+def test_aviso_oportuno_sigue_vigente_si_despues_hay_un_recordatorio():
     avisos = [
         _aviso(1, date(2026, 8, 1)),
         _aviso(2, date(2026, 10, 30)),
     ]
-    assert cumplimiento.situacion_aviso(avisos, date(2026, 11, 2), 20)[0] == "FUERA_DE_PLAZO"
+    situacion, aviso, _ = cumplimiento.situacion_aviso(avisos, date(2026, 11, 2), 20)
+    assert situacion == "A_TIEMPO"
+    assert aviso["id"] == 1
 
 
 @pytest.mark.parametrize("exigibilidad, reportada, en_mora, esperado", [
@@ -116,6 +114,12 @@ def test_alerta_juridica(exigibilidad, reportada, en_mora, esperado):
 ])
 def test_retencion(en_mora, alerta, concepto, situacion, esperado):
     assert cumplimiento.retencion(en_mora, alerta, concepto, situacion) == esperado
+
+
+def test_obligacion_ya_reportada_no_se_retiene_por_aviso_previo():
+    assert cumplimiento.retencion(
+        True, None, None, "SIN_AVISO", reportada_en_negativo=True
+    ) is None
 
 
 @pytest.mark.parametrize("medio, contacto, esperado", [
@@ -168,7 +172,7 @@ def test_cumplimiento_con_aviso_a_tiempo_y_sin_alerta_puede_reportarse():
              "estado": "ENTREGADO", "enviado_por": None}
     resultado, _ = _cumplimiento(_fila_corte(dias_mora=47), avisos=[aviso])
     assert resultado["situacion_aviso"] == "A_TIEMPO"
-    assert resultado["puede_reportar_desde"] == "2026-10-13"
+    assert resultado["puede_reportar_desde"] == "2026-10-05"
     assert resultado["alerta_juridica"] is None
     assert resultado["retencion"] is None
     assert resultado["avisos"][0]["fecha"] == "2026-09-15"

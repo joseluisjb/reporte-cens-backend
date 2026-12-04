@@ -20,6 +20,27 @@ class CicloCreateSerializer(serializers.Serializer):
         return value
 
 
+class AvisoPrevioCreateSerializer(serializers.Serializer):
+    numero_obligacion = serializers.CharField(max_length=20, trim_whitespace=True)
+    medio = serializers.ChoiceField(choices=("CORREO", "SMS", "CARTA"))
+    fecha_entrega = serializers.DateField(required=False)
+
+    def validate(self, attrs):
+        if attrs["medio"] == "CARTA" and "fecha_entrega" not in attrs:
+            raise serializers.ValidationError(
+                {"fecha_entrega": ["Este campo es obligatorio para CARTA."]}
+            )
+        if attrs["medio"] != "CARTA" and "fecha_entrega" in attrs:
+            raise serializers.ValidationError(
+                {"fecha_entrega": ["Solo se admite para el medio CARTA."]}
+            )
+        return attrs
+
+
+class AvisosPreviosMasivosSerializer(serializers.Serializer):
+    fecha_corte = serializers.DateField()
+
+
 class ReglaAplicadaSerializer(serializers.Serializer):
     rf = serializers.CharField()
     texto = serializers.CharField()

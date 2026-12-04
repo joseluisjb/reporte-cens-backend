@@ -1708,6 +1708,125 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
 
+  /avisos-previos/:
+    get:
+      tags: [Obligaciones]
+      summary: Consultar avisos previos del corte (RF36, RF37)
+      description: |
+        Obligaciones en mora del corte y su situación de aviso. Las financiaciones que ingresan
+        después del corte enviado anterior llevan `ingresa_en_corte: true`. Una obligación retenida
+        no bloquea la validación del corte; se excluye del archivo de ese corte.
+      operationId: avisosPreviosList
+      x-roles: [Analista de Cartera]
+      parameters:
+        - name: fecha_corte
+          in: query
+          required: true
+          schema: { type: string, format: date }
+      responses:
+        '200':
+          description: Obligaciones en mora y situación del aviso.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/AvisoPrevioPanel' }
+        '400':
+          description: Fecha de corte ausente o inválida.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorCampos' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Obligaciones]
+      summary: Registrar o enviar un aviso previo (RF36, RF37)
+      description: |
+        CORREO y SMS se envían a través de Apps Script y quedan `ENVIADO`. CARTA se registra
+        manualmente con `fecha_entrega` (no futura) y queda `ENTREGADO`. El contacto se consulta
+        desde SAC en modo lectura y solo se devuelve enmascarado.
+      operationId: avisosPreviosCreate
+      x-roles: [Analista de Cartera]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AvisoPrevioRequest' }
+      responses:
+        '201':
+          description: Aviso enviado o entregado y registrado.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AvisoPrevio' }
+        '400':
+          description: Medio o fecha de entrega inválidos.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorCampos' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: La obligación no está en mora o ya tiene un aviso vigente.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorDetail' }
+        '422':
+          description: El titular no tiene contacto registrado para el medio solicitado.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorDetail' }
+              example: { detail: 'La obligación no tiene un contacto válido para SMS.', code: sin_contacto }
+        '502':
+          description: Apps Script no está disponible o no confirmó el envío.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorDetail' }
+              example: { detail: 'No fue posible enviar la notificación. Intenta de nuevo.', code: servicio_notificaciones }
+
+  /avisos-previos/masivo/:
+    post:
+      tags: [Obligaciones]
+      summary: Enviar avisos previos por correo en lote (RF36, RF37)
+      description: Envía solo a las obligaciones `SIN_AVISO` del corte indicado.
+      operationId: avisosPreviosMasivo
+      x-roles: [Analista de Cartera]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [fecha_corte]
+              properties:
+                fecha_corte: { type: string, format: date }
+      responses:
+        '200':
+          description: Resultado del envío masivo.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AvisosMasivosResultado' }
+              example: { enviados: 2, numeros_obligacion: [2258-7731, 2259-1092] }
+        '400':
+          description: Fecha de corte inválida.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorCampos' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422':
+          description: Falta el correo de un titular.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorDetail' }
+              example: { detail: 'La obligación no tiene un contacto válido para CORREO.', code: sin_contacto }
+        '502':
+          description: Apps Script no está disponible o no confirmó el envío.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorDetail' }
+              example: { detail: 'No fue posible enviar la notificación. Intenta de nuevo.', code: servicio_notificaciones }
+
   /obligaciones/{id}/:
     get:
       tags: [Obligaciones]
@@ -4269,6 +4388,46 @@ components:
         cantidad: { type: integer, minimum: 0 }
 
     # ── Obligaciones (pantalla 9) ──
+    AvisoPrevioRequest:
+      type: object
+      required: [numero_obligacion, medio]
+      properties:
+        numero_obligacion: { $ref: '#/components/schemas/NumeroObligacion' }
+        medio: { type: string, enum: [CORREO, SMS, CARTA] }
+        fecha_entrega: { type: string, format: date, description: Obligatoria solo para CARTA; no puede ser futura. }
+    AvisoPrevio:
+      type: object
+      required: [id, obligacion_id, numero_obligacion, fecha, medio, contacto, estado]
+      properties:
+        id: { type: integer }
+        obligacion_id: { type: integer }
+        numero_obligacion: { $ref: '#/components/schemas/NumeroObligacion' }
+        fecha: { type: string, format: date }
+        medio: { type: string, enum: [CORREO, SMS, CARTA] }
+        contacto: { type: string, description: Contacto enmascarado. }
+        estado: { type: string, enum: [ENVIADO, ENTREGADO] }
+    AvisoPrevioPanel:
+      type: object
+      required: [obligacion_id, numero_obligacion, nombre_titular, estado_tu, valor_mora, fecha_corte, situacion_aviso, puede_reportar_desde, retencion, ingresa_en_corte]
+      properties:
+        obligacion_id: { type: integer }
+        numero_obligacion: { $ref: '#/components/schemas/NumeroObligacion' }
+        nombre_titular: { type: string }
+        estado_tu: { $ref: '#/components/schemas/EstadoObligacion' }
+        valor_mora: { $ref: '#/components/schemas/Pesos' }
+        fecha_corte: { type: string, format: date }
+        situacion_aviso: { type: string, enum: [A_TIEMPO, FUERA_DE_PLAZO, REBOTADO, SIN_AVISO] }
+        puede_reportar_desde: { type: string, format: date, nullable: true }
+        retencion: { type: string, enum: [AVISO_PREVIO, REVISION_JURIDICA], nullable: true }
+        ingresa_en_corte: { type: boolean }
+    AvisosMasivosResultado:
+      type: object
+      required: [enviados, numeros_obligacion]
+      properties:
+        enviados: { type: integer, minimum: 0 }
+        numeros_obligacion:
+          type: array
+          items: { $ref: '#/components/schemas/NumeroObligacion' }
     ObligacionResumen:
       type: object
       required: [obligacion_id, numero_obligacion, nombre_titular, numero_identificacion, estado_tu, edad_mora, dias_mora, cuotas_mora, valor_mora, valor_saldo, cerrada, primer_reporte, caducado, en_reclamo, eliminada, requiere_revision]
@@ -4610,7 +4769,7 @@ components:
         generado_por: { type: string, nullable: true }
         n_registros: { type: integer, minimum: 0, description: Registros tipo 2 (uno por obligación y titular). }
         total_registros: { type: integer, minimum: 0, description: Total del registro tipo 9 (incluye el 1 y el 9). }
-        n_excluidas: { type: integer, minimum: 0, description: Cerradas en cortes anteriores o eliminadas (no cuentan como omitidas). }
+        n_excluidas: { type: integer, minimum: 0, description: Cerradas en cortes anteriores, eliminadas o retenidas por aviso previo/revisión jurídica (no cuentan como reportadas). }
         saldo_total: { $ref: '#/components/schemas/Pesos' }
         longitud_registro_tipo2: { type: integer, example: 930, description: Parámetro por confirmar con TransUnion (930 declarados contra 929 de la suma de campos). }
         apto_envio: { type: boolean, description: "`false` si la entidad lleva marcador (RF57)." }
