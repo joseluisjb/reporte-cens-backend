@@ -649,6 +649,7 @@ def _evaluar_reglas(corte_id):
             "mensaje": "Falta ejecutar la actualización mensual de este corte.",
             "obligacion_id": None, "numero_obligacion": None, "campo": None,
         })
+
     return resultados
 
 
@@ -1449,7 +1450,17 @@ def generar_archivo(corte_id, usuario=None):
         "fecha_corte": fecha_corte,
     }
     filas = _completar_reestructuraciones(_leer_obligaciones_archivo(corte_id))
-    reportadas = [f for f in filas if f["ELIMINADA"] != "S"]
+    from ciclo.cumplimiento import cumplimiento_corte
+
+    retenidas = {
+        obligacion["obligacion_id"]
+        for obligacion in cumplimiento_corte(corte_id, conexion=connection)
+        if obligacion["retencion"]
+    }
+    reportadas = [
+        fila for fila in filas
+        if fila["ELIMINADA"] != "S" and fila["OBLIGACION_ID"] not in retenidas
+    ]
     contenido, errores = armar_archivo(
         cabecera, reportadas, int(params.get("DIVISOR_VALORES") or 1000), _longitud_tipo2()
     )

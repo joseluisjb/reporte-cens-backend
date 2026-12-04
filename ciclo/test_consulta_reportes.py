@@ -77,8 +77,18 @@ def test_solo_rebotados_y_sin_avisos():
 
 
 def test_el_plazo_sale_del_parametro():
-    situacion, _, _ = cumplimiento.situacion_aviso([_aviso(1, date(2026, 10, 20))], CORTE, 10)
+    situacion, _, _ = cumplimiento.situacion_aviso([_aviso(1, date(2026, 10, 25))], CORTE, 10)
+    assert situacion == "FUERA_DE_PLAZO"
+
+
+def test_aviso_oportuno_sigue_vigente_si_despues_hay_un_recordatorio():
+    avisos = [
+        _aviso(1, date(2026, 8, 1)),
+        _aviso(2, date(2026, 10, 30)),
+    ]
+    situacion, aviso, _ = cumplimiento.situacion_aviso(avisos, date(2026, 11, 2), 20)
     assert situacion == "A_TIEMPO"
+    assert aviso["id"] == 1
 
 
 @pytest.mark.parametrize("exigibilidad, reportada, en_mora, esperado", [
@@ -104,6 +114,12 @@ def test_alerta_juridica(exigibilidad, reportada, en_mora, esperado):
 ])
 def test_retencion(en_mora, alerta, concepto, situacion, esperado):
     assert cumplimiento.retencion(en_mora, alerta, concepto, situacion) == esperado
+
+
+def test_obligacion_ya_reportada_no_se_retiene_por_aviso_previo():
+    assert cumplimiento.retencion(
+        True, None, None, "SIN_AVISO", reportada_en_negativo=True
+    ) is None
 
 
 @pytest.mark.parametrize("medio, contacto, esperado", [
