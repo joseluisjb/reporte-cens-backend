@@ -14,10 +14,11 @@ El endpoint de envío usa `NV_AVISO_PREVIO` y el backend de Apps Script configur
 festivos colombianos no se descuentan porque el proyecto todavía no define una fuente de festivos.
 Los conceptos de revisión jurídica se registran en `NV_CONCEPTO_JURIDICO` (script 28).
 """
+import calendar
 import json
 import urllib.error
 import urllib.request
-from datetime import timedelta
+from datetime import date, timedelta
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
@@ -33,7 +34,6 @@ from usuarios.models import Usuario
 PLAZO_AVISO_POR_DEFECTO = 20
 MESES_PRIMER_REPORTE = 18
 MESES_CADUCIDAD = 96
-_DIAS_POR_MES = 30.44
 _ESTADOS_CIERRE = ("02", "07")
 _CORTES_ENVIADOS = "('ENVIADO', 'ENVIADO_CON_INCONSISTENCIAS')"
 
@@ -72,18 +72,21 @@ def situacion_aviso(avisos, fecha_corte, plazo):
     return "SIN_AVISO", None, None
 
 
-def meses_entre(desde, hasta):
-    return int((hasta - desde).days // _DIAS_POR_MES)
+def _agregar_meses(fecha, n):
+    """Suma *n* meses calendario exactos a *fecha* sin usar días promedio."""
+    anio = fecha.year + (fecha.month - 1 + n) // 12
+    mes = (fecha.month - 1 + n) % 12 + 1
+    ultimo = calendar.monthrange(anio, mes)[1]
+    return date(anio, mes, min(fecha.day, ultimo))
 
 
 def alerta_juridica(fecha_exigibilidad, reportada_en_negativo, en_mora, fecha_corte):
     """DATO_CADUCADO, PRIMER_REPORTE_TARDIO o None."""
     if fecha_exigibilidad is None or not en_mora:
         return None
-    meses = meses_entre(fecha_exigibilidad, fecha_corte)
-    if meses >= MESES_CADUCIDAD:
+    if fecha_corte >= _agregar_meses(fecha_exigibilidad, MESES_CADUCIDAD):
         return "DATO_CADUCADO"
-    if not reportada_en_negativo and meses > MESES_PRIMER_REPORTE:
+    if not reportada_en_negativo and fecha_corte > _agregar_meses(fecha_exigibilidad, MESES_PRIMER_REPORTE):
         return "PRIMER_REPORTE_TARDIO"
     return None
 
